@@ -1,0 +1,15 @@
+FROM docker.io/library/rust:1.99.1-bookworm
+
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git pkg-config libssl-dev clang lldb && rm -rf /var/lib/apt/lists/*
+
+RUN groupadd --gid 1000 dev && useradd --uid 1000 --gid 1000 --create-home --shell /bin/bash dev
+
+ENV CARGO_HOME=/home/dev/.cargo RUSTUP_HOME=/usr/local/rustup
+
+RUN mkdir -p /home/dev/.cargo /wolper-lang && chown -R dev:dev /home/dev /wolper-lang
+RUN mkdir -p /vscode/vscode-server && chown -R dev:dev /vscode
+
+USER dev
+
+WORKDIR /wolper-lang
+CMD ["sleep", "infinity"]

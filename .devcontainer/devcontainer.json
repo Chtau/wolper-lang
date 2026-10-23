@@ -1,0 +1,33 @@
+{
+  "name": "wolper-lang",
+  "build": {
+    "dockerfile": "Containerfile"
+  },
+  "workspaceFolder": "/wolper-lang",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/wolper-lang,type=bind,relabel=shared",
+  "runArgs": [
+    "--userns=keep-id",
+    "--security-opt=no-new-privileges",
+    "--cap-drop=ALL"
+  ],
+  "overrideCommand": true,
+  "updateRemoteUserUID": false,
+  "remoteUser": "dev",
+  "containerUser": "dev",
+  "containerEnv": {
+    "CARGO_HOME": "/home/dev/.cargo",
+    "RUSTUP_HOME": "/usr/local/rustup"
+        },
+  "mounts": [
+    "type=bind,source=${localEnv:HOME}/.local/share/devcontainers/vscode/projects/wolper-lang,target=/home/dev/.vscode-server,relabel=private"
+  ],
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "rust-lang.rust-analyzer",
+        "tamasfe.even-better-toml",
+        "vadimcn.vscode-lldb"
+      ]
+    }
+  }
+}
