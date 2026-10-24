@@ -1,7 +1,4 @@
 use clap::Parser;
-use console::{Emoji, style};
-use dialoguer::{Confirm, Input, Select, theme::ColorfulTheme};
-
 use crate::vm::VM;
 
 mod vm;
