@@ -1,6 +1,5 @@
 use std::{
-    fmt::{self, Display}, 
-    io::{self, BufRead, BufReader, Write}
+    fmt::{self, Debug, Display}, io::{self, BufRead, BufReader, Write}
 };
 
 use console::style;
@@ -24,7 +23,17 @@ impl Display for Value {
             Value::Integer(i) => format!("i{}", i),
             Value::Boolean(value) => format!("{}", value),
         };
-        write!(f, "{}", style(value).green().bold())
+        write!(f, "{}", value)
+    }
+}
+
+impl Value {
+    fn to_dev(&self) -> String {
+        let value = match self {
+            Value::Integer(i) => format!("i{}", i),
+            Value::Boolean(value) => format!("{}", value),
+        };
+        format!("{}", style(value).green().bold())
     }
 }
 
@@ -70,18 +79,18 @@ impl Display for Instruction {
         let suffix: Option<String> = match self {
             Instruction::Halt => None,
             Instruction::NoOp => None,
-            Instruction::Push(value) => Some(format!("{}", value)),
+            Instruction::Push(value) => Some(format!("{}", value.to_dev())),
             Instruction::Add => None,
             Instruction::Pop => None,
-            Instruction::Load(value) => Some(format!("{}", value)),
-            Instruction::Store(value) => Some(format!("{}", value)),
+            Instruction::Load(value) => Some(format!("{}", style(value).cyan().bold())),
+            Instruction::Store(value) => Some(format!("{}", style(value).cyan().bold())),
             Instruction::Sub => None,
             Instruction::Mul => None,
             Instruction::Div => None,
             Instruction::Equal => None,
             Instruction::LessThan => None,
-            Instruction::Jump(value) => Some(format!("{}", value)),
-            Instruction::JumpIfFalse(value) => Some(format!("{}", value)),
+            Instruction::Jump(value) => Some(format!("{}", style(value).yellow().bold())),
+            Instruction::JumpIfFalse(value) => Some(format!("{}", style(value).yellow().bold())),
             Instruction::ReadInt => None,
             Instruction::Print => None,
         };
@@ -161,7 +170,7 @@ impl VM {
                     let values = self.get_integer_stack_values();
                     if let Some((a, b)) = values {
                         let value = Value::Integer(a.wrapping_add(b));
-                        instruction_additional_line(format!("Value: {}", &value));
+                        instruction_additional_line(format!("Value: {}", &value.to_dev()));
                         self.runtime.stack.push(value);
                     } else {
                         continue;
@@ -169,12 +178,12 @@ impl VM {
                 },
                 Instruction::Pop => {
                     let value = self.runtime.stack.pop().unwrap();
-                    instruction_additional_line(format!("Removed value from stack: {}", &value));
+                    instruction_additional_line(format!("Removed value from stack: {}", &value.to_dev()));
                 },
                 Instruction::Load(slot) => {
                     let value_opt = self.runtime.locals.get(*slot);
                     if let Some(Some(value)) = value_opt {
-                        instruction_additional_line(format!("Value: {}", value));
+                        instruction_additional_line(format!("Value: {}", value.to_dev()));
                         self.runtime.stack.push(*value);
                     } else {
                         println!("{} => {} Stack is empty", Instruction::NoOp, style("reason:").red());
@@ -188,7 +197,7 @@ impl VM {
                     let values = self.get_integer_stack_values();
                     if let Some((a, b)) = values {
                         let value = Value::Integer(a.wrapping_sub(b));
-                        instruction_additional_line(format!("Value: {}", &value));
+                        instruction_additional_line(format!("Value: {}", &value.to_dev()));
                         self.runtime.stack.push(value);
                     } else {
                         continue;
@@ -198,7 +207,7 @@ impl VM {
                     let values = self.get_integer_stack_values();
                     if let Some((a, b)) = values {
                         let value = Value::Integer(a.wrapping_mul(b));
-                        instruction_additional_line(format!("Value: {}", &value));
+                        instruction_additional_line(format!("Value: {}", &value.to_dev()));
                         self.runtime.stack.push(value);
                     } else {
                         continue;
@@ -208,7 +217,7 @@ impl VM {
                     let values = self.get_integer_stack_values();
                     if let Some((a, b)) = values {
                         let value = Value::Integer(a.wrapping_div(b));
-                        instruction_additional_line(format!("Value: {}", &value));
+                        instruction_additional_line(format!("Value: {}", &value.to_dev()));
                         self.runtime.stack.push(value);
                     } else {
                         continue;
@@ -218,7 +227,7 @@ impl VM {
                     let values = self.get_integer_stack_values();
                     if let Some((a, b)) = values {
                         let value = Value::Boolean(a == b);
-                        instruction_additional_line(format!("Value: {}", &value));
+                        instruction_additional_line(format!("Value: {}", &value.to_dev()));
                         self.runtime.stack.push(value);
                     } else {
                         continue;
@@ -228,7 +237,7 @@ impl VM {
                     let values = self.get_integer_stack_values();
                     if let Some((a, b)) = values {
                         let value = Value::Boolean(a < b);
-                        instruction_additional_line(format!("Value: {}", &value));
+                        instruction_additional_line(format!("Value: {}", &value.to_dev()));
                         self.runtime.stack.push(value);
                     } else {
                         continue;
