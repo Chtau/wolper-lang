@@ -1,0 +1,630 @@
+use console::style;
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Token {
+    Number(i64),
+    Identifier(String),
+
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    EqualEqual,
+    Less,
+    Assign,
+
+    LeftParen,
+    RightParen,
+    LeftBrace,
+    RightBrace,
+    Semicolon,
+
+    Var,
+    Print,
+    Read,
+    If,
+    Else,
+    While,
+
+    End,
+}
+
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum BinaryOp {
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+    Equal,
+    LessThan,
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum Expression {
+    Number(i64),
+    Variable(String),
+    Binary {
+        op: BinaryOp,
+        left: Box<Expression>,
+        right: Box<Expression>,
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum Statement {
+    Var {
+        name: String,
+        value: Expression,
+    },
+    Assign {
+        name: String,
+        value: Expression,
+    },
+    Read {
+        name: String,
+    },
+    Print(Expression),
+    If {
+        condition: Expression,
+        then_branch: Vec<Statement>,
+        else_branch: Vec<Statement>,
+    },
+    While {
+        condition: Expression,
+        body: Vec<Statement>,
+    },
+}
+
+pub(crate) struct Parser {
+    tokens: Vec<Token>,
+    position: usize,
+}
+
+impl Parser {
+    pub(crate) fn new() -> Self {
+        Self {
+            tokens: vec![],
+            position: 0
+        }
+    }
+
+    pub(crate) fn parse(&mut self, code: &str) -> anyhow::Result<Vec<Statement>> {
+        self.position = 0;
+        self.tokens = Self::tokenize(code)?;
+
+        self.parse_statements()
+    }
+
+    fn tokenize(source: &str) -> anyhow::Result<Vec<Token>> {
+        let chars: Vec<char> = source.chars().collect();
+        let mut tokens = vec![];
+        let mut i = 0;
+
+        while i < chars.len() {
+            let ch = chars[i];
+
+            if ch.is_whitespace() {
+                i += 1;
+                continue;
+            }
+
+            if ch.is_ascii_digit() {
+                let start = i;
+                while i < chars.len() && chars[i].is_ascii_digit() {
+                    i += 1;
+                }
+
+                let number: String = chars[start..i].iter().collect();
+                tokens.push(Token::Number(number.parse()?));
+                continue;
+            }
+
+            if ch.is_ascii_alphanumeric() || ch == '_' {
+                let start = i;
+                while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
+                    i += 1;
+                }
+
+                let value: String = chars[start..i].iter().collect();
+                // check for reserved keyword tokens
+                match value.as_str() {
+                    "var" => tokens.push(Token::Var),
+                    "print" => tokens.push(Token::Print),
+                    "read" => tokens.push(Token::Read),
+                    "if" => tokens.push(Token::If),
+                    "else" => tokens.push(Token::Else),
+                    "while" => tokens.push(Token::While),
+                    _ => tokens.push(Token::Identifier(value))
+                }
+
+                continue;
+            }
+
+            let mut token = match ch {
+                '+' => Token::Plus,
+                '-' => Token::Minus,
+                '*' => Token::Star,
+                '/' => Token::Slash,
+                '<' => Token::Less,
+                '=' => Token::Assign,
+
+                '(' => Token::LeftParen,
+                ')' => Token::RightParen,
+                '{' => Token::LeftBrace,
+                '}' => Token::RightBrace,
+                ';' => Token::Semicolon,
+                _ => {
+                    println!("{} unexpected character: {}", style("WARN").yellow().bold(), style(ch).bold());
+                    i += 1;
+                    continue;
+                },
+            };
+
+            // multi char tokens
+            if chars.len() > i + 1 && token == Token::Assign {
+                let next = chars[i +1];
+                if next == '=' {
+                    token = Token::EqualEqual;
+                    i += 1;
+                }
+            }
+
+            tokens.push(token);
+            i += 1;
+        }
+
+        tokens.push(Token::End);
+        Ok(tokens)
+    }
+
+
+    fn peek(&self) -> Token {
+        self.tokens[self.position].clone()
+    }
+
+    fn advance(&mut self) -> Token {
+        let token = self.tokens[self.position].clone();
+        self.position += 1;
+        token
+    }
+
+    fn parse_expression(&mut self, min_bp: u8) -> anyhow::Result<Expression> {
+        // Parse the expression's left-hand side.
+        let mut left = match self.advance() {
+            Token::Number(n) => Expression::Number(n),
+            Token::Identifier(n) => Expression::Variable(n),
+
+            Token::LeftParen => {
+                let expr = self.parse_expression(0)?;
+                if self.advance() != Token::RightParen {
+                    anyhow::bail!("expected ')'");
+                }
+                expr
+            }
+
+            token => anyhow::bail!("expected a number or '('; found {token:?}"),
+        };
+
+        // Consume infix operators while their precedence is high enough.
+        loop {
+            let op = self.peek();
+
+            // The right binding power is one higher, making them left-associative.
+            let (left_bp, right_bp) = match op {
+                Token::EqualEqual => (1, 2),
+                Token::Less => (3, 4),
+                Token::Plus | Token::Minus => (5, 6),
+                Token::Star | Token::Slash => (7, 8),
+                _ => break,
+            };
+
+            if left_bp < min_bp {
+                break;
+            }
+
+            self.advance(); // consume the operator
+            let right = self.parse_expression(right_bp)?;
+
+            let binary_op = match op {
+                Token::Plus => BinaryOp::Add,
+                Token::Minus => BinaryOp::Subtract,
+                Token::Star => BinaryOp::Multiply,
+                Token::Slash => BinaryOp::Divide,
+                Token::EqualEqual => BinaryOp::Equal,
+                Token::Less => BinaryOp::LessThan,
+                _ => anyhow::bail!("expected an operator"),
+            };
+
+            left = Expression::Binary {
+                op: binary_op,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+
+        Ok(left)
+    }
+
+    fn parse_statement(&mut self) -> anyhow::Result<Statement> {
+        // we peek only because the first token could already be a expression token
+        let statement = match self.peek() {
+            Token::Var => {
+                self.advance();
+                let name_token = self.advance();
+                let name = if let Token::Identifier(n) = name_token {
+                    n
+                } else {
+                    anyhow::bail!("expected identifier token to set as var statement name. Received token: {:?}", name_token)
+                };
+
+                let assign_token = self.advance();
+                if assign_token != Token::Assign && assign_token != Token::Semicolon {
+                    anyhow::bail!("expected assign token to set as var statement expression after. Received token: {:?}", assign_token)
+                };
+                Statement::Var { 
+                    name: name, 
+                    value: self.parse_expression(0)?
+                }
+            },
+            Token::Identifier(name) => {
+                self.advance();
+                let assign_token = self.advance();
+                if assign_token != Token::Assign && assign_token != Token::Semicolon {
+                    anyhow::bail!("expected assign token to set as assign statement expression after. Received token: {:?}", assign_token)
+                };
+                Statement::Assign { 
+                    name: name, 
+                    value: self.parse_expression(0)?
+                }
+            },
+            Token::Read => {
+                self.advance();
+                let name_token = self.advance();
+                let name = if let Token::Identifier(n) = name_token {
+                    n
+                } else {
+                    anyhow::bail!("expected identifier token to set as read statement name. Received token: {:?}", name_token)
+                };
+                Statement::Read { name }
+            },
+            Token::Print => {
+                self.advance();
+                Statement::Print(self.parse_expression(0)?)
+            },
+            Token::If => {
+                self.advance();
+                let condition = self.parse_expression(0)?;
+                self.advance(); // open then block {
+                let then_branch = self.parse_statements()?;
+                self.advance(); // close then block }
+
+                let next = self.peek();
+                let mut else_branch: Vec<Statement> = vec![];
+                if next == Token::Else {
+                    self.advance(); // consume peeked else
+                    self.advance(); // open else block {
+                    else_branch = self.parse_statements()?;
+                    self.advance(); // close else block }
+                }
+
+                Statement::If { 
+                    condition, 
+                    then_branch, 
+                    else_branch
+                }
+            },
+            Token::While => {
+                self.advance();
+                let condition = self.parse_expression(0)?;
+                self.advance(); // open then block {
+                let while_body = self.parse_statements()?;
+                self.advance(); // close then block }
+
+                Statement::While { 
+                    condition, 
+                    body: while_body
+                }
+            },
+            _ => Statement::Print(self.parse_expression(0)?)
+        };
+
+        // remove ; for statement end
+        let token = self.peek();
+        if token == Token::Semicolon {
+            self.advance();
+        }
+        Ok(statement)
+    }
+
+    pub fn parse_statements(&mut self) -> anyhow::Result<Vec<Statement>> {
+        let mut statements = vec![];
+
+        while self.peek() != Token::End {
+            let statement = self.parse_statement()?;
+            statements.push(statement);
+            let next = self.peek();
+            if next == Token::RightBrace {
+                break;
+            }
+        }
+        // we technically do not need to advance after End token, but do it for clean behavior
+        let token = self.peek();
+        if token == Token::End {
+            self.advance();
+        }
+
+        Ok(statements)
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use crate::{parser::{BinaryOp, Expression, Parser, Statement}};
+
+    #[test]
+    fn simple_addition() {
+        let mut parser = Parser::new();
+        let state = parser.parse("1 + 2").unwrap();
+
+        println!("{:#?}", state);
+        assert_eq!(state,
+            vec![Statement::Print(Expression::Binary { 
+                op: BinaryOp::Add,
+                left: Box::new(Expression::Number(1)), 
+                right: Box::new(Expression::Number(2))
+            })]
+        );
+    }
+
+    #[test]
+    fn multiplication_has_precedence_over_addition() {
+        let mut parser = Parser::new();
+        let state = parser.parse("1 + 2 * 3").unwrap();
+
+        println!("{:#?}", state);
+        assert_eq!(state,
+            vec![Statement::Print(Expression::Binary { 
+                op: BinaryOp::Add,
+                left: Box::new(Expression::Number(1)), 
+                right: Box::new(Expression::Binary { 
+                    op: BinaryOp::Multiply,
+                    left: Box::new(Expression::Number(2)), 
+                    right: Box::new(Expression::Number(3))
+                })
+            })]
+        );
+    }
+
+    #[test]
+    fn parentheses_override_precedence() {
+        let mut parser = Parser::new();
+        let state = parser.parse("(1 + 2) * 3").unwrap();
+
+        assert_eq!(state,
+            vec![Statement::Print(Expression::Binary {
+                op: BinaryOp::Multiply,
+                left: Box::new(Expression::Binary {
+                    op: BinaryOp::Add,
+                    left: Box::new(Expression::Number(1)),
+                    right: Box::new(Expression::Number(2)),
+                }),
+                right: Box::new(Expression::Number(3)),
+            })]
+        );
+    }
+
+    #[test]
+    fn subtraction_is_left_associative() {
+        let mut parser = Parser::new();
+        let state = parser.parse("8 - 3 - 1").unwrap();
+
+        assert_eq!(state,
+            vec![Statement::Print(Expression::Binary {
+                op: BinaryOp::Subtract,
+                left: Box::new(Expression::Binary {
+                    op: BinaryOp::Subtract,
+                    left: Box::new(Expression::Number(8)),
+                    right: Box::new(Expression::Number(3)),
+                }),
+                right: Box::new(Expression::Number(1)),
+            })]
+        );
+    }
+
+    #[test]
+    fn less_than_has_precedence_over_equality() {
+        let mut parser = Parser::new();
+        let state = parser.parse("1 == 2 < 3").unwrap();
+
+        assert_eq!(state,
+            vec![Statement::Print(Expression::Binary {
+                op: BinaryOp::Equal,
+                left: Box::new(Expression::Number(1)),
+                right: Box::new(Expression::Binary {
+                    op: BinaryOp::LessThan,
+                    left: Box::new(Expression::Number(2)),
+                    right: Box::new(Expression::Number(3)),
+                }),
+            })]
+        );
+    }
+
+    #[test]
+    fn variable_declaration() {
+        let mut parser = Parser::new();
+        let state = parser.parse("var test = 1;").unwrap();
+
+        println!("{:#?}", state);
+        assert_eq!(state,
+            vec![Statement::Var { 
+                name: "test".to_string(), 
+                value: Expression::Number(1)
+            }]
+        );
+    }
+
+    #[test]
+    fn variable_print() {
+        let mut parser = Parser::new();
+        let state = parser.parse("var x = 1 + 2 * 3;\nprint x;").unwrap();
+
+        println!("{:#?}", state);
+        assert_eq!(state,
+            vec![Statement::Var { 
+                name: "x".to_string(), 
+                value: Expression::Binary { 
+                    op: BinaryOp::Add, 
+                    left: Box::new(Expression::Number(1)),
+                    right: Box::new(Expression::Binary { 
+                        op: BinaryOp::Multiply, 
+                        left: Box::new(Expression::Number(2)), 
+                        right: Box::new(Expression::Number(3))
+                    })
+                }
+            }, Statement::Print(Expression::Variable("x".to_string()))]
+        );
+    }
+
+    #[test]
+    fn assign_variable() {
+        let mut parser = Parser::new();
+        let state = parser.parse("test = 1;").unwrap();
+
+        println!("{:#?}", state);
+        assert_eq!(state,
+            vec![Statement::Assign { 
+                name: "test".to_string(), 
+                value: Expression::Number(1)
+            }]
+        );
+    }
+
+    #[test]
+    fn read_input() {
+        let mut parser = Parser::new();
+        let state = parser.parse("read x;").unwrap();
+
+        println!("{:#?}", state);
+        assert_eq!(state,
+            vec![Statement::Read { 
+                name: "x".to_string(),
+            }]
+        );
+    }
+
+    #[test]
+    fn if_else_statement() {
+        let mut parser = Parser::new();
+        let state = parser.parse("if 1 == 1 {\nprint 1;\n} else {\nprint 2;\n}").unwrap();
+
+        println!("{:#?}", state);
+        assert_eq!(state,
+            vec![Statement::If { 
+                condition: Expression::Binary { 
+                    op: BinaryOp::Equal,
+                    left: Box::new(Expression::Number(1)),
+                    right: Box::new(Expression::Number(1))
+                },
+                then_branch: vec![
+                    Statement::Print(Expression::Number(1))
+                ],
+                else_branch: vec![
+                    Statement::Print(Expression::Number(2))
+                ]
+            }]
+        );
+    }
+
+    #[test]
+    fn if_statement() {
+        let mut parser = Parser::new();
+        let state = parser.parse("if 1 == 1 {\nprint 1;\n}").unwrap();
+
+        println!("{:#?}", state);
+        assert_eq!(state,
+            vec![Statement::If { 
+                condition: Expression::Binary { 
+                    op: BinaryOp::Equal,
+                    left: Box::new(Expression::Number(1)),
+                    right: Box::new(Expression::Number(1))
+                },
+                then_branch: vec![
+                    Statement::Print(Expression::Number(1))
+                ],
+                else_branch: vec![]
+            }]
+        );
+    }
+
+    #[test]
+    fn while_statement() {
+        let mut parser = Parser::new();
+        let state = parser.parse("while 1 == 1 {\nprint 1;\n}").unwrap();
+
+        println!("{:#?}", state);
+        assert_eq!(state,
+            vec![Statement::While { 
+                condition: Expression::Binary { 
+                    op: BinaryOp::Equal,
+                    left: Box::new(Expression::Number(1)),
+                    right: Box::new(Expression::Number(1))
+                },
+                body: vec![
+                    Statement::Print(Expression::Number(1))
+                ]
+            }]
+        );
+    }
+
+    /*#[test]
+    fn compiles_a_simple_addition() {
+        let instructions = compile_expression("1 + 2").unwrap();
+
+        assert!(matches!(instructions.as_slice(), [
+            Instruction::Push(Value::Integer(1)),
+            Instruction::Push(Value::Integer(2)),
+            Instruction::Add,
+            Instruction::Halt,
+        ]));
+    }
+
+    #[test]
+    fn multiplication_has_precedence_over_addition() {
+        let instructions = compile_expression("1 + 2 * 3").unwrap();
+
+        assert!(matches!(instructions.as_slice(), [
+            Instruction::Push(Value::Integer(1)),
+            Instruction::Push(Value::Integer(2)),
+            Instruction::Push(Value::Integer(3)),
+            Instruction::Mul,
+            Instruction::Add,
+            Instruction::Halt,
+        ]));
+    }
+
+    #[test]
+    fn tokenizes_a_variable_and_print_program() {
+        let tokens = tokenize("let x = 1 + 2 * 3;\nprint x;").unwrap();
+
+        assert_eq!(
+            tokens,
+            vec![
+                Token::Identifier("let".into()),
+                Token::Identifier("x".into()),
+                Token::Assign,
+                Token::Number(1),
+                Token::Plus,
+                Token::Number(2),
+                Token::Star,
+                Token::Number(3),
+                Token::Semicolon,
+                Token::Print,
+                Token::Identifier("x".into()),
+                Token::Semicolon,
+                Token::End,
+            ]
+        );
+    }*/
+}

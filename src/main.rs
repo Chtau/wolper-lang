@@ -2,6 +2,8 @@ use clap::Parser;
 use crate::vm::VM;
 
 mod vm;
+mod compiler;
+mod parser;
 
 #[derive(Parser)]
 #[command(about = "Wolper(dinger) Programming language CLI.")]
@@ -19,7 +21,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let code_entry_point = args.code_entry_point.or(args.code_entry_point_positional);
 
-    println!("Hallo World!");
     let mut vm = VM::new();
     vm.run(code_entry_point.unwrap_or("1+2".to_string()))?;
     Ok(())
