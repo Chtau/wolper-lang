@@ -3,6 +3,7 @@ use console::style;
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Token {
     Number(i64),
+    String(String),
     Identifier(String),
 
     Plus,
@@ -22,6 +23,7 @@ pub(crate) enum Token {
     Var,
     Print,
     Read,
+    ReadInt,
     If,
     Else,
     While,
@@ -43,6 +45,7 @@ pub(crate) enum BinaryOp {
 #[derive(Debug, PartialEq)]
 pub(crate) enum Expression {
     Number(i64),
+    String(String),
     Variable(String),
     Binary {
         op: BinaryOp,
@@ -63,6 +66,7 @@ pub(crate) enum Statement {
     },
     Read {
         name: String,
+        int: bool
     },
     Print(Expression),
     If {
@@ -120,6 +124,24 @@ impl Parser {
                 continue;
             }
 
+            if ch == '"' || ch == '\'' {
+                // accept "..." or '...' as String
+                let symbol = if ch == '\'' {
+                    '\''
+                } else {
+                    '"'
+                };
+
+                let start = i + 1;
+                while (i < (chars.len() - 1) || (chars[i] == '\\' && chars[i + 1] == symbol)) && chars[i + 1] != symbol {
+                    i += 1;
+                }
+                i += 2;
+
+                tokens.push(Token::String(chars[start..i - 1].iter().collect()));
+                continue;
+            }
+
             if ch.is_ascii_alphanumeric() || ch == '_' {
                 let start = i;
                 while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
@@ -132,6 +154,7 @@ impl Parser {
                     "var" => tokens.push(Token::Var),
                     "print" => tokens.push(Token::Print),
                     "read" => tokens.push(Token::Read),
+                    "read_int" => tokens.push(Token::ReadInt),
                     "if" => tokens.push(Token::If),
                     "else" => tokens.push(Token::Else),
                     "while" => tokens.push(Token::While),
@@ -193,6 +216,7 @@ impl Parser {
         // Parse the expression's left-hand side.
         let mut left = match self.advance() {
             Token::Number(n) => Expression::Number(n),
+            Token::String(n) => Expression::String(n),
             Token::Identifier(n) => Expression::Variable(n),
 
             Token::LeftParen => {
@@ -278,15 +302,20 @@ impl Parser {
                     value: self.parse_expression(0)?
                 }
             },
-            Token::Read => {
-                self.advance();
+            Token::Read | Token::ReadInt => {
+                let token = self.advance();
+                let is_int = if token == Token::ReadInt {
+                    true
+                } else {
+                    false
+                };
                 let name_token = self.advance();
                 let name = if let Token::Identifier(n) = name_token {
                     n
                 } else {
                     anyhow::bail!("expected identifier token to set as read statement name. Received token: {:?}", name_token)
                 };
-                Statement::Read { name }
+                Statement::Read { name, int: is_int }
             },
             Token::Print => {
                 self.advance();
@@ -510,6 +539,21 @@ mod tests {
         assert_eq!(state,
             vec![Statement::Read { 
                 name: "x".to_string(),
+                int: false
+            }]
+        );
+    }
+
+    #[test]
+    fn read_int_input() {
+        let mut parser = Parser::new();
+        let state = parser.parse("read_int x;").unwrap();
+
+        println!("{:#?}", state);
+        assert_eq!(state,
+            vec![Statement::Read { 
+                name: "x".to_string(),
+                int: true
             }]
         );
     }
@@ -575,6 +619,57 @@ mod tests {
                     Statement::Print(Expression::Number(1))
                 ]
             }]
+        );
+    }
+
+    #[test]
+    fn string_definition() {
+        let mut parser = Parser::new();
+        let state = parser.parse("\"test\"").unwrap();
+
+        println!("{:#?}", state);
+        assert_eq!(state,
+            vec![Statement::Print(Expression::String("test".to_string()))]
+        );
+    }
+
+    #[test]
+    fn string_single_quote_definition() {
+        let mut parser = Parser::new();
+        let state = parser.parse("'test'").unwrap();
+
+        println!("{:#?}", state);
+        assert_eq!(state,
+            vec![Statement::Print(Expression::String("test".to_string()))]
+        );
+    }
+
+    #[test]
+    fn variable_string() {
+        let mut parser = Parser::new();
+        let state = parser.parse("var x = \"test\";print x;").unwrap();
+
+        println!("{:#?}", state);
+        assert_eq!(state,
+            vec![Statement::Var { 
+                name: "x".to_string(),
+                value: Expression::String("test".to_string())
+            }, Statement::Print(Expression::Variable("x".to_string()))]
+        );
+    }
+
+    #[test]
+    fn string_number_addition() {
+        let mut parser = Parser::new();
+        let state = parser.parse("\"test\" + 1").unwrap();
+
+        println!("{:#?}", state);
+        assert_eq!(state,
+            vec![Statement::Print(Expression::Binary { 
+                op: BinaryOp::Add,
+                left: Box::new(Expression::String("test".to_string())), 
+                right: Box::new(Expression::Number(1))
+            })]
         );
     }
 }

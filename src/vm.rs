@@ -11,16 +11,18 @@ pub(crate) struct Environment {
 
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Value {
     Integer(i64),
+    String(String),
     Boolean(bool),
 }
 
 impl Display for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let value = match self {
-            Value::Integer(i) => format!("i{}", i),
+            Value::Integer(i) => format!("{}", i),
+            Value::String(s) => format!("{}", s),
             Value::Boolean(value) => format!("{}", value),
         };
         write!(f, "{}", value)
@@ -30,7 +32,8 @@ impl Display for Value {
 impl Value {
     fn to_dev(&self) -> String {
         let value = match self {
-            Value::Integer(i) => format!("i{}", i),
+            Value::Integer(i) => format!("i_{}", i),
+            Value::String(s) => format!("s_{}", s),
             Value::Boolean(value) => format!("{}", value),
         };
         format!("{}", style(value).green().bold())
@@ -45,15 +48,18 @@ pub(crate) enum Instruction {
     Pop,
     Load(usize),
     Store(usize),
+
     Add,
     Sub,
     Mul,
     Div,
     Equal,
     LessThan,
+
     Jump(usize),
     JumpIfFalse(usize),
     ReadInt,
+    ReadString,
     Print
 } 
 
@@ -75,25 +81,16 @@ impl Display for Instruction {
             Instruction::Jump(_) => "JUMP",
             Instruction::JumpIfFalse(_) => "JUMP_IF_FALSE",
             Instruction::ReadInt => "READ_INT",
-            Instruction::Print => "PRINT",
+            Instruction::ReadString => "READ_STRING",
+            Instruction::Print => "PRINT"
         };
         let suffix: Option<String> = match self {
-            Instruction::Halt => None,
-            Instruction::NoOp => None,
             Instruction::Push(value) => Some(format!("{}", value.to_dev())),
-            Instruction::Add => None,
-            Instruction::Pop => None,
             Instruction::Load(value) => Some(format!("{}", style(value).cyan().bold())),
             Instruction::Store(value) => Some(format!("{}", style(value).cyan().bold())),
-            Instruction::Sub => None,
-            Instruction::Mul => None,
-            Instruction::Div => None,
-            Instruction::Equal => None,
-            Instruction::LessThan => None,
             Instruction::Jump(value) => Some(format!("{}", style(value).yellow().bold())),
             Instruction::JumpIfFalse(value) => Some(format!("{}", style(value).yellow().bold())),
-            Instruction::ReadInt => None,
-            Instruction::Print => None,
+            _ => None,
         };
         if let Some(su) = suffix {
             write!(f, "{} {}", style(op).blue().bold(), su)
@@ -150,12 +147,32 @@ impl VM {
                     self.runtime.stack.push(value.to_owned());
                 },
                 Instruction::Add => {
-                    let values = self.get_integer_stack_values();
-                    if let Some((a, b)) = values {
-                        let value = Value::Integer(a.wrapping_add(b));
+                    let b = self.runtime.stack.pop();
+                    let a = self.runtime.stack.pop();
+
+                    if b.is_none() || a.is_none() {
+                        println!("{} => {} Missing value on the stack", Instruction::NoOp, style("reason:").red());
+                        continue;
+                    }
+                    let b_int = if let Some(Integer(b_i)) = b {
+                        b_i
+                    } else {
+                        println!("{} => {} Value b from the stack is not a valid value", Instruction::NoOp, style("reason:").red());
+                        continue;
+                    };
+
+                    let value = if let Some(Value::Integer(a)) = a {
+                        Some(Value::Integer(a.wrapping_add(b_int)))
+                    } else if let Some(Value::String(a)) = a {
+                        Some(Value::String(format!("{}{}", a, b_int)))
+                    } else {
+                        None
+                    };
+                    if let Some(value) = value {
                         instruction_additional_line(format!("Value: {}", &value.to_dev()));
                         self.runtime.stack.push(value);
                     } else {
+                        println!("{} => {} Value a from the stack is not supported for string concat", Instruction::NoOp, style("reason:").red());
                         continue;
                     }
                 },
@@ -167,7 +184,7 @@ impl VM {
                     let value_opt = self.runtime.locals.get(*slot);
                     if let Some(Some(value)) = value_opt {
                         instruction_additional_line(format!("Value: {}", value.to_dev()));
-                        self.runtime.stack.push(*value);
+                        self.runtime.stack.push(value.clone());
                     } else {
                         println!("{} => {} Stack is empty", Instruction::NoOp, style("reason:").red());
                     }
@@ -261,6 +278,17 @@ impl VM {
                     let value = line.trim().parse::<i64>()?;
                     self.runtime.stack.push(Value::Integer(value));
                 },
+                Instruction::ReadString => {
+                    let mut line = String::new();
+                    let bytes = BufReader::new(io::stdin()).read_line(&mut line)?;
+
+                    if bytes == 0 {
+                        println!("{} => {} Expected string input, reached EOF", Instruction::NoOp, style("reason:").red());
+                        continue;
+                    }
+
+                    self.runtime.stack.push(Value::String(line.trim().to_string()));
+                },
                 Instruction::Print => {
                     let v = self.runtime.stack.pop();
                     if let Some(output) = v {
@@ -269,7 +297,7 @@ impl VM {
                     } else {
                         println!("{} => {} Stack is empty", Instruction::NoOp, style("reason:").red());
                     }
-                },
+                }
             }
         }
 

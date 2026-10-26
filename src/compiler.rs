@@ -52,9 +52,13 @@ impl Compiler {
                 self.code_gen_expression(value, instructions);
                 instructions.push(Instruction::Store(*slot));
             },
-            Statement::Read { name } => {
+            Statement::Read { name, int } => {
                 let slot = self.slot_index.get(name).unwrap();
-                instructions.push(Instruction::ReadInt);
+                if *int {
+                    instructions.push(Instruction::ReadInt);    
+                } else {
+                    instructions.push(Instruction::ReadString);
+                }
                 instructions.push(Instruction::Store(*slot));
             },
             Statement::Print(expression) => {
@@ -115,7 +119,10 @@ impl Compiler {
         match expr {
             Expression::Number(value) => {
                 instructions.push(Instruction::Push(Value::Integer(*value)));
-            }
+            },
+            Expression::String(value) => {
+                instructions.push(Instruction::Push(Value::String(value.clone())));
+            },
             Expression::Variable(name) => {
                 let slot = self.slot_index.get(name).unwrap();
                 instructions.push(Instruction::Load(*slot));
@@ -153,6 +160,34 @@ mod tests {
         assert_eq!(instructions, [
             Instruction::Push(Value::Integer(1)),
             Instruction::Push(Value::Integer(2)),
+            Instruction::Add,
+            Instruction::Print,
+            Instruction::Halt,
+        ]);
+    }
+
+    #[test]
+    fn string() {
+        let mut compiler = Compiler::new(&Environment {  });
+        let instructions = compiler.compile("\"test\"").unwrap();
+
+        println!("{:#?}", instructions);
+        assert_eq!(instructions, [
+            Instruction::Push(Value::String("test".to_string())),
+            Instruction::Print,
+            Instruction::Halt,
+        ]);
+    }
+
+    #[test]
+    fn string_concat() {
+        let mut compiler = Compiler::new(&Environment {  });
+        let instructions = compiler.compile("\"test\" + 1").unwrap();
+
+        println!("{:#?}", instructions);
+        assert_eq!(instructions, [
+            Instruction::Push(Value::String("test".to_string())),
+            Instruction::Push(Value::Integer(1)),
             Instruction::Add,
             Instruction::Print,
             Instruction::Halt,
@@ -219,6 +254,21 @@ mod tests {
     fn read_variable() {
         let mut compiler = Compiler::new(&Environment {  });
         let instructions = compiler.compile("var x = 1;\nread x;").unwrap();
+
+        println!("{:#?}", instructions);
+        assert_eq!(instructions, vec![
+            Instruction::Push(Value::Integer(1)),
+            Instruction::Store(0),
+            Instruction::ReadString,
+            Instruction::Store(0),
+            Instruction::Halt,
+        ]);
+    }
+
+    #[test]
+    fn read_int_variable() {
+        let mut compiler = Compiler::new(&Environment {  });
+        let instructions = compiler.compile("var x = 1;\nread_int x;").unwrap();
 
         println!("{:#?}", instructions);
         assert_eq!(instructions, vec![
