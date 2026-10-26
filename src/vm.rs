@@ -11,7 +11,7 @@ pub(crate) struct Environment {
 
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Value {
     Integer(i64),
     Boolean(bool),
@@ -37,7 +37,7 @@ impl Value {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub(crate) enum Instruction {
     Halt,
     NoOp,
@@ -126,28 +126,7 @@ impl VM {
         println!("Run vam from env: {:?}", self.env);
         println!("VM received code => {}", code);
         let mut compiler = Compiler::new(&self.env);
-        let code_instructions = compiler.execute(code)?;
-        
-        /*let code_instructions: Vec<Instruction> = vec![
-            Instruction::Push(Value::Integer(1)), Instruction::Push(Value::Integer(2)), 
-            Instruction::Add, Instruction::NoOp, Instruction::Halt
-        ];*/
-        /*let code_instructions: Vec<Instruction> = vec![
-            Instruction::Push(Value::Integer(10)),
-            Instruction::Store(0), // x = 10
-
-            Instruction::Push(Value::Integer(3)),
-            Instruction::Store(1), // y = 3
-
-            Instruction::Load(0),  // load x
-            Instruction::Load(1),  // load y
-            Instruction::Add,      // x + y
-            Instruction::Store(0), // save result back to x
-
-            Instruction::Load(0),
-            Instruction::Print,
-            Instruction::Halt,
-        ];*/
+        let code_instructions = compiler.compile(&code)?;
 
         fn instruction_additional_line(msg: String) {
             println!("             {}", msg);
