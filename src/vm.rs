@@ -119,17 +119,16 @@ impl Display for Instruction {
     }
 }
 
-
 #[derive(Debug, Clone)]
 struct CallFrame {
     return_pc: usize,
-    locals: Vec<Option<Value>>
+    locals: Vec<Option<Value>>,
+    stack_base: usize
 }
 
 pub(crate) struct Runtime {
     pc: usize,
     stack: Vec<Value>,
-    //locals: Vec<Option<Value>>,
     frames: Vec<CallFrame>,
 }
 
@@ -162,7 +161,8 @@ impl VM {
 
         self.runtime.frames.push(CallFrame { 
             return_pc: usize::MAX,
-            locals: vec![None;100]
+            locals: vec![None;100],
+            stack_base: 0
         });
 
         loop {
@@ -329,6 +329,7 @@ impl VM {
                     if frame.return_pc == usize::MAX {
                         break;
                     }
+                    _ = self.runtime.stack.split_off(frame.stack_base);
                     self.runtime.pc = frame.return_pc;
                 },
                 Instruction::ReturnValue => {
@@ -341,6 +342,7 @@ impl VM {
                         break;
                     }
 
+                    _ = self.runtime.stack.split_off(frame.stack_base);
                     self.runtime.pc = frame.return_pc;
                     self.runtime.stack.push(value);
                 },
@@ -354,6 +356,7 @@ impl VM {
                         .ok_or_else(|| anyhow::anyhow!("not enough arguments on the stack"))?;
 
                     let arguments = self.runtime.stack.split_off(split_at);
+                    let stack_base = self.runtime.stack.len();
 
                     let mut caller_locals = vec![None; *local_count];
 
@@ -364,6 +367,7 @@ impl VM {
                     self.runtime.frames.push(CallFrame {
                         return_pc: self.runtime.pc,
                         locals: caller_locals,
+                        stack_base
                     });
                     self.runtime.pc = *target;
                 },
