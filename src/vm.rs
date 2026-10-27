@@ -58,9 +58,15 @@ pub(crate) enum Instruction {
 
     Jump(usize),
     JumpIfFalse(usize),
-    ReadInt,
-    ReadString,
-    Print
+    Read,
+    Print,
+    Return,
+    ReturnValue,
+    Call {
+        target: usize,
+        argument_count: usize,
+        local_count: usize
+    }
 } 
 
 impl Display for Instruction {
@@ -80,9 +86,11 @@ impl Display for Instruction {
             Instruction::LessThan => "LESS_THAN",
             Instruction::Jump(_) => "JUMP",
             Instruction::JumpIfFalse(_) => "JUMP_IF_FALSE",
-            Instruction::ReadInt => "READ_INT",
-            Instruction::ReadString => "READ_STRING",
-            Instruction::Print => "PRINT"
+            Instruction::Read => "READ_STRING",
+            Instruction::Print => "PRINT",
+            Instruction::Return => "RETURN",
+            Instruction::ReturnValue => "RETURN_VALUE",
+            Instruction::Call { target: _, argument_count: _, local_count: _ } => "CALL"
         };
         let suffix: Option<String> = match self {
             Instruction::Push(value) => Some(format!("{}", value.to_dev())),
@@ -90,6 +98,8 @@ impl Display for Instruction {
             Instruction::Store(value) => Some(format!("{}", style(value).cyan().bold())),
             Instruction::Jump(value) => Some(format!("{}", style(value).yellow().bold())),
             Instruction::JumpIfFalse(value) => Some(format!("{}", style(value).yellow().bold())),
+            Instruction::Call { target, argument_count, local_count } => 
+                Some(format!("target:{} args: {} locals: {}", target, argument_count, local_count)),
             _ => None,
         };
         if let Some(su) = suffix {
@@ -100,10 +110,18 @@ impl Display for Instruction {
     }
 }
 
+
+#[derive(Debug, Clone)]
+struct CallFrame {
+    return_pc: usize,
+    locals: Vec<Option<Value>>
+}
+
 pub(crate) struct Runtime {
     pc: usize,
     stack: Vec<Value>,
-    locals: Vec<Option<Value>>,
+    //locals: Vec<Option<Value>>,
+    frames: Vec<CallFrame>,
 }
 
 pub(crate) struct VM {
@@ -115,7 +133,11 @@ impl VM {
     pub(crate) fn new() -> VM {
         VM { 
             env: { Environment {  } },
-            runtime: { Runtime { pc: 0, stack: vec![], locals: vec![None; 100] }}
+            runtime: { Runtime { 
+                pc: 0, 
+                stack: vec![], 
+                frames: vec![]
+            }}
         }
     }
 
@@ -128,6 +150,11 @@ impl VM {
         fn instruction_additional_line(msg: String) {
             println!("             {}", msg);
         }
+
+        self.runtime.frames.push(CallFrame { 
+            return_pc: usize::MAX,
+            locals: vec![None;100]
+        });
 
         loop {
             if self.runtime.pc >= code_instructions.len() {
@@ -181,7 +208,7 @@ impl VM {
                     instruction_additional_line(format!("Removed value from stack: {}", &value.to_dev()));
                 },
                 Instruction::Load(slot) => {
-                    let value_opt = self.runtime.locals.get(*slot);
+                    let value_opt = self.runtime.frames.last().unwrap().locals.get(*slot);
                     if let Some(Some(value)) = value_opt {
                         instruction_additional_line(format!("Value: {}", value.to_dev()));
                         self.runtime.stack.push(value.clone());
@@ -191,7 +218,7 @@ impl VM {
                 },
                 Instruction::Store(slot) => {
                     let value = self.runtime.stack.pop().unwrap();
-                    self.runtime.locals.insert(*slot, Some(value));
+                    self.runtime.frames.last_mut().unwrap().locals.insert(*slot, Some(value));
                 },
                 Instruction::Sub => {
                     let values = self.get_integer_stack_values();
@@ -266,19 +293,7 @@ impl VM {
                         }
                     }
                 },
-                Instruction::ReadInt => {
-                    let mut line = String::new();
-                    let bytes = BufReader::new(io::stdin()).read_line(&mut line)?;
-
-                    if bytes == 0 {
-                        println!("{} => {} Expected integer input, reached EOF", Instruction::NoOp, style("reason:").red());
-                        continue;
-                    }
-
-                    let value = line.trim().parse::<i64>()?;
-                    self.runtime.stack.push(Value::Integer(value));
-                },
-                Instruction::ReadString => {
+                Instruction::Read => {
                     let mut line = String::new();
                     let bytes = BufReader::new(io::stdin()).read_line(&mut line)?;
 
@@ -297,6 +312,51 @@ impl VM {
                     } else {
                         println!("{} => {} Stack is empty", Instruction::NoOp, style("reason:").red());
                     }
+                },
+                Instruction::Return => {
+                    let frame = self.runtime.frames.pop()
+                        .ok_or_else(|| anyhow::anyhow!("return outside a function"))?;
+
+                    if frame.return_pc == usize::MAX {
+                        break;
+                    }
+                    self.runtime.pc = frame.return_pc;
+                },
+                Instruction::ReturnValue => {
+                    let frame = self.runtime.frames.pop()
+                        .ok_or_else(|| anyhow::anyhow!("return outside a function"))?;
+                    let value = self.runtime.stack.pop()
+                        .ok_or_else(|| anyhow::anyhow!("return value missing from stack"))?;
+
+                    if frame.return_pc == usize::MAX {
+                        break;
+                    }
+
+                    self.runtime.pc = frame.return_pc;
+                    self.runtime.stack.push(value);
+                },
+                Instruction::Call { target, argument_count, local_count } => {
+                    if local_count < argument_count {
+                        anyhow::bail!("function local count is smaller than its argument count");
+                    }
+
+                    let split_at = self.runtime.stack.len()
+                        .checked_sub(*argument_count)
+                        .ok_or_else(|| anyhow::anyhow!("not enough arguments on the stack"))?;
+
+                    let arguments = self.runtime.stack.split_off(split_at);
+
+                    let mut caller_locals = vec![None; *local_count];
+
+                    for (slot, argument) in arguments.into_iter().enumerate() {
+                        caller_locals[slot] = Some(argument);
+                    }
+
+                    self.runtime.frames.push(CallFrame {
+                        return_pc: self.runtime.pc,
+                        locals: caller_locals,
+                    });
+                    self.runtime.pc = *target;
                 }
             }
         }

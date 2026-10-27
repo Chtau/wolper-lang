@@ -19,20 +19,22 @@ pub(crate) enum Token {
     LeftBrace,
     RightBrace,
     Semicolon,
+    Comma,
 
     Var,
     Print,
     Read,
-    ReadInt,
     If,
     Else,
     While,
+    Function,
+    Return,
 
     End,
 }
 
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum BinaryOp {
     Add,
     Subtract,
@@ -42,7 +44,7 @@ pub(crate) enum BinaryOp {
     LessThan,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Expression {
     Number(i64),
     String(String),
@@ -51,10 +53,14 @@ pub(crate) enum Expression {
         op: BinaryOp,
         left: Box<Expression>,
         right: Box<Expression>,
+    },
+    Call {
+        name: String,
+        arguments: Vec<Expression>
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Statement {
     Var {
         name: String,
@@ -64,10 +70,7 @@ pub(crate) enum Statement {
         name: String,
         value: Expression,
     },
-    Read {
-        name: String,
-        int: bool
-    },
+    Read(String),
     Print(Expression),
     If {
         condition: Expression,
@@ -78,6 +81,13 @@ pub(crate) enum Statement {
         condition: Expression,
         body: Vec<Statement>,
     },
+    Function {
+        name: String,
+        parameters: Vec<String>,
+        body: Vec<Statement>
+    },
+    Expression(Expression),
+    Return(Option<Expression>)
 }
 
 pub(crate) struct Parser {
@@ -154,10 +164,11 @@ impl Parser {
                     "var" => tokens.push(Token::Var),
                     "print" => tokens.push(Token::Print),
                     "read" => tokens.push(Token::Read),
-                    "read_int" => tokens.push(Token::ReadInt),
                     "if" => tokens.push(Token::If),
                     "else" => tokens.push(Token::Else),
                     "while" => tokens.push(Token::While),
+                    "fn" => tokens.push(Token::Function),
+                    "return" => tokens.push(Token::Return),
                     _ => tokens.push(Token::Identifier(value))
                 }
 
@@ -177,6 +188,7 @@ impl Parser {
                 '{' => Token::LeftBrace,
                 '}' => Token::RightBrace,
                 ';' => Token::Semicolon,
+                ',' => Token::Comma,
                 _ => {
                     println!("{} unexpected character: {}", style("WARN").yellow().bold(), style(ch).bold());
                     i += 1;
@@ -294,28 +306,46 @@ impl Parser {
             Token::Identifier(name) => {
                 self.advance();
                 let assign_token = self.advance();
-                if assign_token != Token::Assign && assign_token != Token::Semicolon {
-                    anyhow::bail!("expected assign token to set as assign statement expression after. Received token: {:?}", assign_token)
-                };
-                Statement::Assign { 
-                    name: name, 
-                    value: self.parse_expression(0)?
+                // function call
+                if assign_token == Token::LeftParen {
+                    let mut args = vec![];
+                    while self.peek() != Token::RightParen {
+                        args.push(self.parse_expression(0)?);
+                        
+                        let next = self.peek();
+                        if next == Token::Comma {
+                            self.advance();
+                        } else {
+                            break;
+                        }
+                    }
+                    self.advance(); // close parameters )
+
+                    Statement::Expression(Expression::Call { 
+                        name, 
+                        arguments: args
+                    })
+                } else {
+
+                    // variable assign
+                    if assign_token != Token::Assign && assign_token != Token::Semicolon {
+                        anyhow::bail!("expected assign token to set as assign statement expression after. Received token: {:?}", assign_token)
+                    };
+                    Statement::Assign { 
+                        name: name, 
+                        value: self.parse_expression(0)?
+                    }
                 }
             },
-            Token::Read | Token::ReadInt => {
-                let token = self.advance();
-                let is_int = if token == Token::ReadInt {
-                    true
-                } else {
-                    false
-                };
+            Token::Read => {
+                self.advance();
                 let name_token = self.advance();
                 let name = if let Token::Identifier(n) = name_token {
                     n
                 } else {
                     anyhow::bail!("expected identifier token to set as read statement name. Received token: {:?}", name_token)
                 };
-                Statement::Read { name, int: is_int }
+                Statement::Read(name)
             },
             Token::Print => {
                 self.advance();
@@ -354,6 +384,53 @@ impl Parser {
                     condition, 
                     body: while_body
                 }
+            },
+            Token::Function => {
+                self.advance();
+                let name_token = self.advance();
+                let name = if let Token::Identifier(n) = name_token {
+                    n
+                } else {
+                    anyhow::bail!("expected identifier token to set as function statement name. Received token: {:?}", name_token)
+                };
+
+                let mut params = vec![];
+                self.advance(); // open parameters (
+                while self.peek() != Token::RightParen {
+                    let param_name = self.advance();
+                    if let Token::Identifier(name) = param_name {
+                        params.push(name);
+                    } else {
+                        anyhow::bail!("expected identifier token to set as a function parameter name. Received token: {:?}", param_name)
+                    }
+                    
+                    let next = self.peek();
+                    if next == Token::Comma {
+                        self.advance();
+                    } else {
+                        break;
+                    }
+                }
+                self.advance(); // close parameters )
+                self.advance(); // open body {
+                let function_body = self.parse_statements()?;
+                self.advance(); // close body }
+
+                Statement::Function { 
+                    name, 
+                    parameters: params, 
+                    body: function_body
+                }
+            },
+            Token::Return => {
+                self.advance();
+                let value = if self.peek() == Token::Semicolon {
+                    None
+                } else {
+                    Some(self.parse_expression(0)?)
+                };
+                
+                Statement::Return(value)
             },
             _ => Statement::Print(self.parse_expression(0)?)
         };
@@ -537,24 +614,7 @@ mod tests {
 
         println!("{:#?}", state);
         assert_eq!(state,
-            vec![Statement::Read { 
-                name: "x".to_string(),
-                int: false
-            }]
-        );
-    }
-
-    #[test]
-    fn read_int_input() {
-        let mut parser = Parser::new();
-        let state = parser.parse("read_int x;").unwrap();
-
-        println!("{:#?}", state);
-        assert_eq!(state,
-            vec![Statement::Read { 
-                name: "x".to_string(),
-                int: true
-            }]
+            vec![Statement::Read("x".to_string())]
         );
     }
 
@@ -669,6 +729,27 @@ mod tests {
                 op: BinaryOp::Add,
                 left: Box::new(Expression::String("test".to_string())), 
                 right: Box::new(Expression::Number(1))
+            })]
+        );
+    }
+
+    #[test]
+    fn function_with_argument() {
+        let mut parser = Parser::new();
+        let state = parser.parse("fn test(a) { print a;return; } test(1);").unwrap();
+
+        println!("{:#?}", state);
+        assert_eq!(state,
+            vec![Statement::Function { 
+                name: "test".to_string(),
+                parameters: vec!["a".to_string()],
+                body: vec![
+                    Statement::Print(Expression::Variable("a".to_string())),
+                    Statement::Return(None)
+                ]
+            }, Statement::Expression(Expression::Call {
+                name: "test".to_string(),
+                arguments: vec![Expression::Number(1)]
             })]
         );
     }
