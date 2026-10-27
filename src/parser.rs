@@ -30,6 +30,11 @@ pub(crate) enum Token {
     Function,
     Return,
 
+    ReadFile,
+    WriteFile,
+    DeleteFile,
+    ExistsFile,
+
     End,
 }
 
@@ -57,7 +62,10 @@ pub(crate) enum Expression {
     Call {
         name: String,
         arguments: Vec<Expression>
-    }
+    },
+    FileRead(String),
+    FileDelete(String),
+    FileExists(String)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -87,7 +95,11 @@ pub(crate) enum Statement {
         body: Vec<Statement>
     },
     Expression(Expression),
-    Return(Option<Expression>)
+    Return(Option<Expression>),
+    FileWrite {
+        file: String,
+        value: Expression
+    }
 }
 
 pub(crate) struct Parser {
@@ -169,6 +181,10 @@ impl Parser {
                     "while" => tokens.push(Token::While),
                     "fn" => tokens.push(Token::Function),
                     "return" => tokens.push(Token::Return),
+                    "read_file" => tokens.push(Token::ReadFile),
+                    "write_file" => tokens.push(Token::WriteFile),
+                    "delete_file" => tokens.push(Token::DeleteFile),
+                    "exists_file" => tokens.push(Token::ExistsFile),
                     _ => tokens.push(Token::Identifier(value))
                 }
 
@@ -230,14 +246,46 @@ impl Parser {
             Token::Number(n) => Expression::Number(n),
             Token::String(n) => Expression::String(n),
             Token::Identifier(n) => Expression::Variable(n),
-
             Token::LeftParen => {
                 let expr = self.parse_expression(0)?;
                 if self.advance() != Token::RightParen {
                     anyhow::bail!("expected ')'");
                 }
                 expr
-            }
+            },
+            Token::ReadFile => {
+                self.advance(); // open paren (
+                let file_token = self.advance();
+                self.advance(); // close paren )
+                let file = if let Token::String(value) = file_token {
+                    value
+                } else {
+                    anyhow::bail!("expected identifier token to set as read file path. Received token: {:?}", file_token)
+                };
+                Expression::FileRead(file)
+            },
+            Token::DeleteFile => {
+                self.advance(); // open paren (
+                let file_token = self.advance();
+                self.advance(); // close paren )
+                let file = if let Token::String(value) = file_token {
+                    value
+                } else {
+                    anyhow::bail!("expected identifier token to set as delete file path. Received token: {:?}", file_token)
+                };
+                Expression::FileDelete(file)
+            },
+            Token::ExistsFile => {
+                self.advance(); // open paren (
+                let file_token = self.advance();
+                self.advance(); // close paren )
+                let file = if let Token::String(value) = file_token {
+                    value
+                } else {
+                    anyhow::bail!("expected identifier token to set as exists file path. Received token: {:?}", file_token)
+                };
+                Expression::FileExists(file)
+            },
 
             token => anyhow::bail!("expected a number or '('; found {token:?}"),
         };
@@ -432,7 +480,21 @@ impl Parser {
                 
                 Statement::Return(value)
             },
-            _ => Statement::Print(self.parse_expression(0)?)
+            Token::WriteFile => {
+                self.advance();
+                self.advance(); // open paren (
+                let file_token = self.advance();
+                self.advance(); // ,
+                let write_value = self.parse_expression(0)?;
+                self.advance(); // close paren )
+                let file = if let Token::String(value) = file_token {
+                    value
+                } else {
+                    anyhow::bail!("expected identifier token to set as write file path. Received token: {:?}", file_token)
+                };
+                Statement::FileWrite { file, value: write_value }
+            },
+            _ => Statement::Expression(self.parse_expression(0)?)
         };
 
         // remove ; for statement end
@@ -476,7 +538,7 @@ mod tests {
 
         println!("{:#?}", state);
         assert_eq!(state,
-            vec![Statement::Print(Expression::Binary { 
+            vec![Statement::Expression(Expression::Binary { 
                 op: BinaryOp::Add,
                 left: Box::new(Expression::Number(1)), 
                 right: Box::new(Expression::Number(2))
@@ -491,7 +553,7 @@ mod tests {
 
         println!("{:#?}", state);
         assert_eq!(state,
-            vec![Statement::Print(Expression::Binary { 
+            vec![Statement::Expression(Expression::Binary { 
                 op: BinaryOp::Add,
                 left: Box::new(Expression::Number(1)), 
                 right: Box::new(Expression::Binary { 
@@ -509,7 +571,7 @@ mod tests {
         let state = parser.parse("(1 + 2) * 3").unwrap();
 
         assert_eq!(state,
-            vec![Statement::Print(Expression::Binary {
+            vec![Statement::Expression(Expression::Binary {
                 op: BinaryOp::Multiply,
                 left: Box::new(Expression::Binary {
                     op: BinaryOp::Add,
@@ -527,7 +589,7 @@ mod tests {
         let state = parser.parse("8 - 3 - 1").unwrap();
 
         assert_eq!(state,
-            vec![Statement::Print(Expression::Binary {
+            vec![Statement::Expression(Expression::Binary {
                 op: BinaryOp::Subtract,
                 left: Box::new(Expression::Binary {
                     op: BinaryOp::Subtract,
@@ -545,7 +607,7 @@ mod tests {
         let state = parser.parse("1 == 2 < 3").unwrap();
 
         assert_eq!(state,
-            vec![Statement::Print(Expression::Binary {
+            vec![Statement::Expression(Expression::Binary {
                 op: BinaryOp::Equal,
                 left: Box::new(Expression::Number(1)),
                 right: Box::new(Expression::Binary {
@@ -689,7 +751,7 @@ mod tests {
 
         println!("{:#?}", state);
         assert_eq!(state,
-            vec![Statement::Print(Expression::String("test".to_string()))]
+            vec![Statement::Expression(Expression::String("test".to_string()))]
         );
     }
 
@@ -700,7 +762,7 @@ mod tests {
 
         println!("{:#?}", state);
         assert_eq!(state,
-            vec![Statement::Print(Expression::String("test".to_string()))]
+            vec![Statement::Expression(Expression::String("test".to_string()))]
         );
     }
 
@@ -725,7 +787,7 @@ mod tests {
 
         println!("{:#?}", state);
         assert_eq!(state,
-            vec![Statement::Print(Expression::Binary { 
+            vec![Statement::Expression(Expression::Binary { 
                 op: BinaryOp::Add,
                 left: Box::new(Expression::String("test".to_string())), 
                 right: Box::new(Expression::Number(1))
@@ -751,6 +813,62 @@ mod tests {
                 name: "test".to_string(),
                 arguments: vec![Expression::Number(1)]
             })]
+        );
+    }
+
+    #[test]
+    fn read_file() {
+        let mut parser = Parser::new();
+        let state = parser.parse("var text = read_file(\"input.txt\");print text;").unwrap();
+
+        println!("{:#?}", state);
+        assert_eq!(state,
+            vec![Statement::Var {
+                name: "text".to_string(),
+                value: Expression::FileRead("input.txt".to_string())
+            }, Statement::Print(Expression::Variable("text".to_string()))]
+        );
+    }
+
+    #[test]
+    fn write_file() {
+        let mut parser = Parser::new();
+        let state = parser.parse("write_file(\"output.txt\", \"abc\");").unwrap();
+
+        println!("{:#?}", state);
+        assert_eq!(state,
+            vec![Statement::FileWrite { 
+                file: "output.txt".to_string(),
+                value: Expression::String("abc".to_string())
+            }]
+        );
+    }
+
+    #[test]
+    fn delete_file() {
+        let mut parser = Parser::new();
+        let state = parser.parse("var deleted = delete_file(\"input.txt\");print deleted;").unwrap();
+
+        println!("{:#?}", state);
+        assert_eq!(state,
+            vec![Statement::Var {
+                name: "deleted".to_string(),
+                value: Expression::FileDelete("input.txt".to_string())
+            }, Statement::Print(Expression::Variable("deleted".to_string()))]
+        );
+    }
+
+    #[test]
+    fn exists_file() {
+        let mut parser = Parser::new();
+        let state = parser.parse("var exists = exists_file(\"input.txt\");print exists;").unwrap();
+
+        println!("{:#?}", state);
+        assert_eq!(state,
+            vec![Statement::Var {
+                name: "exists".to_string(),
+                value: Expression::FileExists("input.txt".to_string())
+            }, Statement::Print(Expression::Variable("exists".to_string()))]
         );
     }
 }

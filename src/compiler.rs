@@ -166,6 +166,11 @@ impl Compiler {
                 } else {
                     instructions.push(Instruction::Return);
                 }
+            },
+            Statement::FileWrite { file, value } => {
+                self.code_gen_expression(slot_index, value, instructions)?;
+                instructions.push(Instruction::Push(Value::String(file.to_string())));
+                instructions.push(Instruction::FileWrite);
             }
         }
         Ok(())
@@ -212,6 +217,18 @@ impl Compiler {
                 }
                 
                 instructions.push(Instruction::Jump(usize::MAX));
+            },
+            Expression::FileRead(file) => {
+                instructions.push(Instruction::Push(Value::String(file.to_string())));
+                instructions.push(Instruction::FileRead);
+            },
+            Expression::FileDelete(file) => {
+                instructions.push(Instruction::Push(Value::String(file.to_string())));
+                instructions.push(Instruction::FileDelete);
+            },
+            Expression::FileExists(file) => {
+                instructions.push(Instruction::Push(Value::String(file.to_string())));
+                instructions.push(Instruction::FileExists);
             }
         }
         Ok(())
@@ -232,7 +249,6 @@ mod tests {
             Instruction::Push(Value::Integer(1)),
             Instruction::Push(Value::Integer(2)),
             Instruction::Add,
-            Instruction::Print,
             Instruction::Halt,
         ]);
     }
@@ -245,7 +261,6 @@ mod tests {
         println!("{:#?}", instructions);
         assert_eq!(instructions, [
             Instruction::Push(Value::String("test".to_string())),
-            Instruction::Print,
             Instruction::Halt,
         ]);
     }
@@ -260,7 +275,6 @@ mod tests {
             Instruction::Push(Value::String("test".to_string())),
             Instruction::Push(Value::Integer(1)),
             Instruction::Add,
-            Instruction::Print,
             Instruction::Halt,
         ]);
     }
@@ -414,6 +428,68 @@ mod tests {
             Instruction::Load(0),
             Instruction::Print,
             Instruction::Return,
+        ]);
+    }
+
+    #[test]
+    fn read_file() {
+        let mut compiler = Compiler::new(&Environment {  });
+        let instructions = compiler.compile("var text = read_file(\"input.txt\");print text;").unwrap();
+
+        println!("{:#?}", instructions);
+        assert_eq!(instructions, vec![
+            Instruction::Push(Value::String("input.txt".to_string())),            
+            Instruction::FileRead,
+            Instruction::Store(0),
+            Instruction::Load(0),
+            Instruction::Print,
+            Instruction::Halt,
+        ]);
+    }
+
+    #[test]
+    fn write_file() {
+        let mut compiler = Compiler::new(&Environment {  });
+        let instructions = compiler.compile("write_file(\"output.txt\", \"abc\");").unwrap();
+
+        println!("{:#?}", instructions);
+        assert_eq!(instructions, vec![
+            Instruction::Push(Value::String("abc".to_string())),
+            Instruction::Push(Value::String("output.txt".to_string())),
+            Instruction::FileWrite,
+            Instruction::Halt,
+        ]);
+    }
+
+    #[test]
+    fn delete_file() {
+        let mut compiler = Compiler::new(&Environment {  });
+        let instructions = compiler.compile("var deleted = delete_file(\"input.txt\");print deleted;").unwrap();
+
+        println!("{:#?}", instructions);
+        assert_eq!(instructions, vec![
+            Instruction::Push(Value::String("input.txt".to_string())),            
+            Instruction::FileDelete,
+            Instruction::Store(0),
+            Instruction::Load(0),
+            Instruction::Print,
+            Instruction::Halt,
+        ]);
+    }
+
+    #[test]
+    fn exists_file() {
+        let mut compiler = Compiler::new(&Environment {  });
+        let instructions = compiler.compile("var exists = exists_file(\"input.txt\");print exists;").unwrap();
+
+        println!("{:#?}", instructions);
+        assert_eq!(instructions, vec![
+            Instruction::Push(Value::String("input.txt".to_string())),            
+            Instruction::FileExists,
+            Instruction::Store(0),
+            Instruction::Load(0),
+            Instruction::Print,
+            Instruction::Halt,
         ]);
     }
 }

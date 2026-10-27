@@ -1,7 +1,8 @@
 use std::{
-    fmt::{self, Debug, Display}, io::{self, BufRead, BufReader, Write}
+    fmt::{self, Debug, Display}, io::{self, BufRead, BufReader, Write}, path::{Path, PathBuf}
 };
 
+use anyhow::Context;
 use console::style;
 
 use crate::{compiler::Compiler, vm::Value::Integer};
@@ -66,7 +67,11 @@ pub(crate) enum Instruction {
         target: usize,
         argument_count: usize,
         local_count: usize
-    }
+    },
+    FileRead,
+    FileWrite,
+    FileDelete,
+    FileExists,
 } 
 
 impl Display for Instruction {
@@ -90,7 +95,11 @@ impl Display for Instruction {
             Instruction::Print => "PRINT",
             Instruction::Return => "RETURN",
             Instruction::ReturnValue => "RETURN_VALUE",
-            Instruction::Call { target: _, argument_count: _, local_count: _ } => "CALL"
+            Instruction::Call { target: _, argument_count: _, local_count: _ } => "CALL",
+            Instruction::FileRead => "FILE_READ",
+            Instruction::FileWrite => "FILE_WRITE",
+            Instruction::FileDelete => "FILE_DELETE",
+            Instruction::FileExists => "FILE_EXISTS"
         };
         let suffix: Option<String> = match self {
             Instruction::Push(value) => Some(format!("{}", value.to_dev())),
@@ -357,7 +366,47 @@ impl VM {
                         locals: caller_locals,
                     });
                     self.runtime.pc = *target;
-                }
+                },
+                Instruction::FileRead => {
+                    let v = self.runtime.stack.pop();
+                    if let Some(Value::String(path)) = v {
+                        let contents = std::fs::read_to_string(Self::file_path(&path)?)?;
+                        self.runtime.stack.push(Value::String(contents));    
+                    } else {
+                        println!("{} => {} Stack is empty", Instruction::NoOp, style("reason:").red());
+                    }
+                },
+                Instruction::FileWrite => {
+                    let v = self.runtime.stack.pop();
+                    if let Some(Value::String(path)) = v {
+                        let write_value = self.runtime.stack.pop().unwrap();
+                        std::fs::write(Self::file_path(&path)?, format!("{}", write_value))?;
+                    } else {
+                        println!("{} => {} Stack is empty", Instruction::NoOp, style("reason:").red());
+                    }
+                },
+                Instruction::FileDelete => {
+                    let v = self.runtime.stack.pop();
+                    if let Some(Value::String(path)) = v {
+                        if let Ok(p) = std::fs::canonicalize(path) {
+                            let r = std::fs::remove_file(p);
+                            self.runtime.stack.push(Value::Boolean(r.is_ok()));
+                        } else {
+                            self.runtime.stack.push(Value::Boolean(false));
+                        }
+                    } else {
+                        println!("{} => {} Stack is empty", Instruction::NoOp, style("reason:").red());
+                    }
+                },
+                Instruction::FileExists => {
+                    let v = self.runtime.stack.pop();
+                    if let Some(Value::String(path)) = v {
+                        let p = std::fs::canonicalize(path);
+                        self.runtime.stack.push(Value::Boolean(p.is_ok()));    
+                    } else {
+                        println!("{} => {} Stack is empty", Instruction::NoOp, style("reason:").red());
+                    }
+                },
             }
         }
 
@@ -385,5 +434,23 @@ impl VM {
             return None;
         };
         Some((a_int, b_int))
+    }
+
+    fn file_path(path: &str) -> anyhow::Result<PathBuf> {
+        let requested = Path::new(&path);
+        let file_name = requested
+            .file_name()
+            .ok_or_else(|| anyhow::anyhow!("file path must include a filename"))?
+            .to_os_string();
+
+        let parent = requested
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("failed to create directory {parent:?}"))?;
+
+        Ok(std::fs::canonicalize(parent)?.join(file_name))
     }
 }
