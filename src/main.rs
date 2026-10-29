@@ -19,9 +19,30 @@ struct Args {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
 
-    let code_entry_point = args.code_entry_point.or(args.code_entry_point_positional);
+    let code_entry_point = args.code_entry_point.or(args.code_entry_point_positional).unwrap();
+    let code = if code_entry_point.ends_with(".wo") {
+        let path = std::fs::canonicalize(code_entry_point)?;
+        std::fs::read_to_string(path)?
+    } else {
+        code_entry_point
+    };
 
     let mut vm = VM::new();
-    vm.run(code_entry_point.unwrap_or("1+2".to_string()))?;
+    vm.run(code)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::vm::VM;
+
+    #[test]
+    fn script_increment() -> anyhow::Result<()> {
+        let path = std::fs::canonicalize("./test_scripts/increment.wo")?;
+        let code = std::fs::read_to_string(path)?;
+        let mut vm = VM::new();
+        vm.run(code)?;
+
+        Ok(())
+    }
 }

@@ -234,6 +234,14 @@ impl Parser {
         self.tokens[self.position].clone()
     }
 
+    fn peek_position(&self, offset: usize) -> Option<Token> {
+        if self.tokens.len() > self.position + offset {
+            Some(self.tokens[self.position + offset].clone())
+        } else {
+            None
+        }
+    }
+
     fn advance(&mut self) -> Token {
         let token = self.tokens[self.position].clone();
         self.position += 1;
@@ -245,7 +253,32 @@ impl Parser {
         let mut left = match self.advance() {
             Token::Number(n) => Expression::Number(n),
             Token::String(n) => Expression::String(n),
-            Token::Identifier(n) => Expression::Variable(n),
+            Token::Identifier(name) => {
+                let next_token = self.peek();
+                // function call
+                if next_token == Token::LeftParen {
+                    self.advance();
+                    let mut args = vec![];
+                    while self.peek() != Token::RightParen {
+                        args.push(self.parse_expression(0)?);
+                        
+                        let next = self.peek();
+                        if next == Token::Comma {
+                            self.advance();
+                        } else {
+                            break;
+                        }
+                    }
+                    self.advance(); // close parameters )
+
+                    Expression::Call { 
+                        name, 
+                        arguments: args
+                    }
+                } else {
+                    Expression::Variable(name)
+                }
+            },
             Token::LeftParen => {
                 let expr = self.parse_expression(0)?;
                 if self.advance() != Token::RightParen {
@@ -292,7 +325,7 @@ impl Parser {
                 Expression::FileExists(file)
             },
 
-            token => anyhow::bail!("expected a number or '('; found {token:?}"),
+            token => anyhow::bail!("invalid expression start token; found {token:?}"),
         };
 
         // Consume infix operators while their precedence is high enough.
@@ -357,38 +390,19 @@ impl Parser {
                 }
             },
             Token::Identifier(name) => {
-                self.advance();
-                let assign_token = self.advance();
-                // function call
-                if assign_token == Token::LeftParen {
-                    let mut args = vec![];
-                    while self.peek() != Token::RightParen {
-                        args.push(self.parse_expression(0)?);
-                        
-                        let next = self.peek();
-                        if next == Token::Comma {
-                            self.advance();
-                        } else {
-                            break;
-                        }
-                    }
-                    self.advance(); // close parameters )
-
-                    Statement::Expression(Expression::Call { 
-                        name, 
-                        arguments: args
-                    })
-                } else {
-
-                    // variable assign
-                    if assign_token != Token::Assign && assign_token != Token::Semicolon {
-                        anyhow::bail!("expected assign token to set as assign statement expression after. Received token: {:?}", assign_token)
-                    };
+                // this could be any expression or an assign statement
+                if self.peek_position(1) == Some(Token::Assign) {
+                    // because we peeked position we advance for both
+                    self.advance(); 
+                    self.advance();
                     Statement::Assign { 
                         name: name, 
                         value: self.parse_expression(0)?
                     }
+                } else {
+                    Statement::Expression(self.parse_expression(0)?)
                 }
+            
             },
             Token::Print => {
                 self.advance();
@@ -814,6 +828,39 @@ mod tests {
                 name: "test".to_string(),
                 arguments: vec![Expression::Number(1)]
             })]
+        );
+    }
+
+    #[test]
+    fn function_assign() {
+        let mut parser = Parser::new();
+        let state = parser.parse("var x = 1;fn test(a) { return a + 1; } x = test(1);").unwrap();
+
+        println!("{:#?}", state);
+        assert_eq!(state,
+            vec![
+                Statement::Var { 
+                    name: "x".to_string(),
+                    value: Expression::Number(1)
+                },
+                Statement::Function { 
+                    name: "test".to_string(),
+                    parameters: vec!["a".to_string()],
+                    body: vec![
+                        Statement::Return(Some(Expression::Binary { 
+                            op: BinaryOp::Add,
+                            left: Box::new(Expression::Variable("a".to_string())),
+                            right: Box::new(Expression::Number(1))
+                        }))
+                    ]
+                }, Statement::Assign { 
+                    name: "x".to_string(),
+                    value: Expression::Call {
+                        name: "test".to_string(),
+                        arguments: vec![Expression::Number(1)]
+                    }
+                }
+            ]
         );
     }
 

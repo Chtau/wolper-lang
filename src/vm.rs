@@ -151,7 +151,7 @@ impl VM {
 
     pub(crate) fn run(&mut self, code: String) -> anyhow::Result<()> {
         println!("Run vam from env: {:?}", self.env);
-        println!("VM received code => {}", code);
+        println!("VM received code => \n{}", code);
         let mut compiler = Compiler::new(&self.env);
         let code_instructions = compiler.compile(&code)?;
 

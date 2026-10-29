@@ -1,0 +1,11 @@
+var x = 1;
+
+fn increment(a) {
+    return a + 1;
+}
+
+while (x < 10) {
+    x = increment(x);
+}
+
+print("finished: " + x);

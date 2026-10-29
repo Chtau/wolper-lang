@@ -430,6 +430,30 @@ mod tests {
     }
 
     #[test]
+    fn function_return_assign() {
+        let mut compiler = Compiler::new(&Environment {  });
+        let instructions = compiler.compile("var x = 1;fn test(a) { return a + 1; } x = test(1);").unwrap();
+
+        println!("{:#?}", instructions);
+        assert_eq!(instructions, vec![
+            Instruction::Push(Value::Integer(1)),
+            Instruction::Store(0),
+            Instruction::Push(Value::Integer(1)),
+            Instruction::Call {
+                target: 6,
+                argument_count: 1,
+                local_count: 1
+            },
+            Instruction::Store(0),
+            Instruction::Halt,
+            Instruction::Load(0),
+            Instruction::Push(Value::Integer(1)),
+            Instruction::Add,
+            Instruction::ReturnValue,
+        ]);
+    }
+
+    #[test]
     fn read_file() {
         let mut compiler = Compiler::new(&Environment {  });
         let instructions = compiler.compile("var text = read_file(\"input.txt\");print(text);").unwrap();
