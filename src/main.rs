@@ -1,6 +1,9 @@
 use clap::Parser;
 use crate::vm::VM;
 
+#[cfg(test)]
+mod tests;
+
 mod vm;
 mod compiler;
 mod parser;
@@ -30,19 +33,4 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut vm = VM::new();
     vm.run(code)?;
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::vm::VM;
-
-    #[test]
-    fn script_increment() -> anyhow::Result<()> {
-        let path = std::fs::canonicalize("./test_scripts/increment.wo")?;
-        let code = std::fs::read_to_string(path)?;
-        let mut vm = VM::new();
-        vm.run(code)?;
-
-        Ok(())
-    }
 }
