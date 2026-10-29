@@ -97,11 +97,6 @@ impl Compiler {
                 self.code_gen_expression(slot_index, value, instructions)?;
                 instructions.push(Instruction::Store(slot));
             },
-            Statement::Read(name) => {
-                let slot = slot_index.get(name).unwrap();
-                instructions.push(Instruction::Read);
-                instructions.push(Instruction::Store(*slot));
-            },
             Statement::Print(expression) => {
                 self.code_gen_expression(slot_index, expression, instructions)?;
                 instructions.push(Instruction::Print);
@@ -218,6 +213,9 @@ impl Compiler {
                 
                 instructions.push(Instruction::Jump(usize::MAX));
             },
+            Expression::Read => {
+                instructions.push(Instruction::Read);
+            }
             Expression::FileRead(file) => {
                 instructions.push(Instruction::Push(Value::String(file.to_string())));
                 instructions.push(Instruction::FileRead);
@@ -282,7 +280,7 @@ mod tests {
     #[test]
     fn print() {
         let mut compiler = Compiler::new(&Environment {  });
-        let instructions = compiler.compile("print 1;").unwrap();
+        let instructions = compiler.compile("print(1);").unwrap();
 
         println!("{:#?}", instructions);
         assert_eq!(instructions, vec![
@@ -308,7 +306,7 @@ mod tests {
     #[test]
     fn variable_print() {
         let mut compiler = Compiler::new(&Environment {  });
-        let instructions = compiler.compile("var x = 1;\nprint x;").unwrap();
+        let instructions = compiler.compile("var x = 1;\nprint(x);").unwrap();
 
         println!("{:#?}", instructions);
         assert_eq!(instructions, vec![
@@ -338,7 +336,7 @@ mod tests {
     #[test]
     fn read_variable() {
         let mut compiler = Compiler::new(&Environment {  });
-        let instructions = compiler.compile("var x = 1;\nread x;").unwrap();
+        let instructions = compiler.compile("var x = 1;\nx = read();").unwrap();
 
         println!("{:#?}", instructions);
         assert_eq!(instructions, vec![
@@ -353,7 +351,7 @@ mod tests {
     #[test]
     fn if_else_condition() {
         let mut compiler = Compiler::new(&Environment {  });
-        let instructions = compiler.compile("if 1 < 10 { print 10; } else { print 0; }").unwrap();
+        let instructions = compiler.compile("if 1 < 10 { print(10); } else { print(0); }").unwrap();
 
         println!("{:#?}", instructions);
         assert_eq!(instructions, vec![
@@ -373,7 +371,7 @@ mod tests {
     #[test]
     fn if_condition() {
         let mut compiler = Compiler::new(&Environment {  });
-        let instructions = compiler.compile("if 1 < 10 { print 10; }").unwrap();
+        let instructions = compiler.compile("if 1 < 10 { print(10); }").unwrap();
 
         println!("{:#?}", instructions);
         assert_eq!(instructions, vec![
@@ -390,7 +388,7 @@ mod tests {
     #[test]
     fn while_condition() {
         let mut compiler = Compiler::new(&Environment {  });
-        let instructions = compiler.compile("var x = 0;\nwhile x < 10 { print x; x = x + 1; }").unwrap();
+        let instructions = compiler.compile("var x = 0;\nwhile x < 10 { print(x); x = x + 1; }").unwrap();
 
         println!("{:#?}", instructions);
         assert_eq!(instructions, vec![
@@ -414,7 +412,7 @@ mod tests {
     #[test]
     fn function_with_argument() {
         let mut compiler = Compiler::new(&Environment {  });
-        let instructions = compiler.compile("fn test(a) { print a;return; } test(1);").unwrap();
+        let instructions = compiler.compile("fn test(a) { print(a);return; } test(1);").unwrap();
 
         println!("{:#?}", instructions);
         assert_eq!(instructions, vec![
@@ -434,7 +432,7 @@ mod tests {
     #[test]
     fn read_file() {
         let mut compiler = Compiler::new(&Environment {  });
-        let instructions = compiler.compile("var text = read_file(\"input.txt\");print text;").unwrap();
+        let instructions = compiler.compile("var text = read_file(\"input.txt\");print(text);").unwrap();
 
         println!("{:#?}", instructions);
         assert_eq!(instructions, vec![
@@ -464,7 +462,7 @@ mod tests {
     #[test]
     fn delete_file() {
         let mut compiler = Compiler::new(&Environment {  });
-        let instructions = compiler.compile("var deleted = delete_file(\"input.txt\");print deleted;").unwrap();
+        let instructions = compiler.compile("var deleted = delete_file(\"input.txt\");print(deleted);").unwrap();
 
         println!("{:#?}", instructions);
         assert_eq!(instructions, vec![
@@ -480,7 +478,7 @@ mod tests {
     #[test]
     fn exists_file() {
         let mut compiler = Compiler::new(&Environment {  });
-        let instructions = compiler.compile("var exists = exists_file(\"input.txt\");print exists;").unwrap();
+        let instructions = compiler.compile("var exists = exists_file(\"input.txt\");print(exists);").unwrap();
 
         println!("{:#?}", instructions);
         assert_eq!(instructions, vec![

@@ -63,6 +63,7 @@ pub(crate) enum Expression {
         name: String,
         arguments: Vec<Expression>
     },
+    Read,
     FileRead(String),
     FileDelete(String),
     FileExists(String)
@@ -78,7 +79,6 @@ pub(crate) enum Statement {
         name: String,
         value: Expression,
     },
-    Read(String),
     Print(Expression),
     If {
         condition: Expression,
@@ -253,6 +253,11 @@ impl Parser {
                 }
                 expr
             },
+            Token::Read => {
+                self.advance(); // open paren (
+                self.advance(); // close paren )
+                Expression::Read
+            },
             Token::ReadFile => {
                 self.advance(); // open paren (
                 let file_token = self.advance();
@@ -385,19 +390,12 @@ impl Parser {
                     }
                 }
             },
-            Token::Read => {
-                self.advance();
-                let name_token = self.advance();
-                let name = if let Token::Identifier(n) = name_token {
-                    n
-                } else {
-                    anyhow::bail!("expected identifier token to set as read statement name. Received token: {:?}", name_token)
-                };
-                Statement::Read(name)
-            },
             Token::Print => {
                 self.advance();
-                Statement::Print(self.parse_expression(0)?)
+                self.advance(); // open parameters (
+                let expr = self.parse_expression(0)?;
+                self.advance(); // close parameters )
+                Statement::Print(expr)
             },
             Token::If => {
                 self.advance();
@@ -636,7 +634,7 @@ mod tests {
     #[test]
     fn variable_print() {
         let mut parser = Parser::new();
-        let state = parser.parse("var x = 1 + 2 * 3;\nprint x;").unwrap();
+        let state = parser.parse("var x = 1 + 2 * 3;\nprint(x);").unwrap();
 
         println!("{:#?}", state);
         assert_eq!(state,
@@ -672,18 +670,21 @@ mod tests {
     #[test]
     fn read_input() {
         let mut parser = Parser::new();
-        let state = parser.parse("read x;").unwrap();
+        let state = parser.parse("var x = read();").unwrap();
 
         println!("{:#?}", state);
         assert_eq!(state,
-            vec![Statement::Read("x".to_string())]
+            vec![Statement::Var { 
+                name: "x".to_string(), 
+                value: Expression::Read
+            }]
         );
     }
 
     #[test]
     fn if_else_statement() {
         let mut parser = Parser::new();
-        let state = parser.parse("if 1 == 1 {\nprint 1;\n} else {\nprint 2;\n}").unwrap();
+        let state = parser.parse("if 1 == 1 {\nprint(1);\n} else {\nprint(2);\n}").unwrap();
 
         println!("{:#?}", state);
         assert_eq!(state,
@@ -706,7 +707,7 @@ mod tests {
     #[test]
     fn if_statement() {
         let mut parser = Parser::new();
-        let state = parser.parse("if 1 == 1 {\nprint 1;\n}").unwrap();
+        let state = parser.parse("if 1 == 1 {\nprint(1);\n}").unwrap();
 
         println!("{:#?}", state);
         assert_eq!(state,
@@ -727,7 +728,7 @@ mod tests {
     #[test]
     fn while_statement() {
         let mut parser = Parser::new();
-        let state = parser.parse("while 1 == 1 {\nprint 1;\n}").unwrap();
+        let state = parser.parse("while 1 == 1 {\nprint(1);\n}").unwrap();
 
         println!("{:#?}", state);
         assert_eq!(state,
@@ -769,7 +770,7 @@ mod tests {
     #[test]
     fn variable_string() {
         let mut parser = Parser::new();
-        let state = parser.parse("var x = \"test\";print x;").unwrap();
+        let state = parser.parse("var x = \"test\";print(x);").unwrap();
 
         println!("{:#?}", state);
         assert_eq!(state,
@@ -798,7 +799,7 @@ mod tests {
     #[test]
     fn function_with_argument() {
         let mut parser = Parser::new();
-        let state = parser.parse("fn test(a) { print a;return; } test(1);").unwrap();
+        let state = parser.parse("fn test(a) { print(a);return; } test(1);").unwrap();
 
         println!("{:#?}", state);
         assert_eq!(state,
@@ -819,7 +820,7 @@ mod tests {
     #[test]
     fn read_file() {
         let mut parser = Parser::new();
-        let state = parser.parse("var text = read_file(\"input.txt\");print text;").unwrap();
+        let state = parser.parse("var text = read_file(\"input.txt\");print(text);").unwrap();
 
         println!("{:#?}", state);
         assert_eq!(state,
@@ -847,7 +848,7 @@ mod tests {
     #[test]
     fn delete_file() {
         let mut parser = Parser::new();
-        let state = parser.parse("var deleted = delete_file(\"input.txt\");print deleted;").unwrap();
+        let state = parser.parse("var deleted = delete_file(\"input.txt\");print(deleted);").unwrap();
 
         println!("{:#?}", state);
         assert_eq!(state,
@@ -861,7 +862,7 @@ mod tests {
     #[test]
     fn exists_file() {
         let mut parser = Parser::new();
-        let state = parser.parse("var exists = exists_file(\"input.txt\");print exists;").unwrap();
+        let state = parser.parse("var exists = exists_file(\"input.txt\");print(exists);").unwrap();
 
         println!("{:#?}", state);
         assert_eq!(state,
