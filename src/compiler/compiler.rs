@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use anyhow::{Ok, bail};
 
-use crate::{parser::{BinaryOp, Expression, Parser, Statement}, vm::{Environment, Instruction, Value}};
+use crate::{parser::{BinaryOp, Expression, Parser, Statement, parser::{AssignTarget, FunctionDefinition, MemberValue}}, vm::{Environment, Instruction, Value}};
 
 struct FunctionInfo {
     entry_pc: usize,
@@ -41,7 +41,7 @@ impl Compiler {
 
         // handling functions
         for statement in &statements {
-            if let Statement::Function { name, parameters, body } = statement {
+            if let Statement::Function(FunctionDefinition { name, parameters, body }) = statement {
                 let entry_pc = instructions.len();
                 // Record entry_pc, set up parameter slots, compile body into instructions.
                 let mut fn_slot_index: HashMap<String, usize> = parameters
@@ -92,8 +92,14 @@ impl Compiler {
                 self.code_gen_expression(slot_index, value, instructions)?;
                 instructions.push(Instruction::Store(slot));
             },
-            Statement::Assign { name, value } => {
-                let slot = slot_index.get(name).unwrap().clone();
+            Statement::Assign { target, value } => {
+                let name = if let AssignTarget::Variable(name) = target {
+                    name.to_string()
+                } else {
+                    anyhow::bail!("unsupported assign code_gen_statement target. Received AssignTarget: {:?}", target)
+                };
+
+                let slot = slot_index.get(&name).unwrap().clone();
                 self.code_gen_expression(slot_index, value, instructions)?;
                 instructions.push(Instruction::Store(slot));
             },
@@ -148,7 +154,7 @@ impl Compiler {
                 // replace the exit jump
                 instructions[exit_jump] = Instruction::JumpIfFalse(instructions.len());
             },
-            Statement::Function { name: _, parameters: _, body: _ } => {
+            Statement::Function(_) => {
                 // functions are compiled in an extra pass
             },
             Statement::Expression(expr) => {
@@ -199,7 +205,7 @@ impl Compiler {
 
                 instructions.push(instruction);
             },
-            Expression::Call { name, arguments } => {
+            Expression::Call { callee, name, arguments } => {
                 for expr in arguments {
                     self.code_gen_expression(slot_index, expr, instructions)?;
                 }
@@ -227,7 +233,10 @@ impl Compiler {
             Expression::FileExists(file) => {
                 instructions.push(Instruction::Push(Value::String(file.to_string())));
                 instructions.push(Instruction::FileExists);
-            }
+            },
+            Expression::Class { name, inherit_from, fields, methods } => todo!(),
+            Expression::This => todo!(),
+            Expression::Member(MemberValue { object, property }) => todo!()
         }
         Ok(())
     }

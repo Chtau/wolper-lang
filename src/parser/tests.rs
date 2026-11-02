@@ -1,6 +1,6 @@
 #[cfg(test)]
 mod tests {
-    use crate::{parser::{BinaryOp, Expression, Parser, Statement}};
+    use crate::parser::{BinaryOp, Expression, Parser, Statement, parser::{AssignTarget, ClassField::{PrivateField, PublicField}, ClassMethod::PublicMethod, FunctionDefinition, MemberValue}};
 
     #[test]
     fn simple_addition() {
@@ -134,7 +134,7 @@ mod tests {
         println!("{:#?}", state);
         assert_eq!(state,
             vec![Statement::Assign { 
-                name: "test".to_string(), 
+                target: AssignTarget::Variable("test".to_string()),
                 value: Expression::Number(1)
             }]
         );
@@ -276,14 +276,15 @@ mod tests {
 
         println!("{:#?}", state);
         assert_eq!(state,
-            vec![Statement::Function { 
+            vec![Statement::Function(FunctionDefinition { 
                 name: "test".to_string(),
                 parameters: vec!["a".to_string()],
                 body: vec![
                     Statement::Print(Expression::Variable("a".to_string())),
                     Statement::Return(None)
                 ]
-            }, Statement::Expression(Expression::Call {
+            }), Statement::Expression(Expression::Call {
+                callee: None,
                 name: "test".to_string(),
                 arguments: vec![Expression::Number(1)]
             })]
@@ -302,7 +303,7 @@ mod tests {
                     name: "x".to_string(),
                     value: Expression::Number(1)
                 },
-                Statement::Function { 
+                Statement::Function(FunctionDefinition { 
                     name: "test".to_string(),
                     parameters: vec!["a".to_string()],
                     body: vec![
@@ -312,9 +313,10 @@ mod tests {
                             right: Box::new(Expression::Number(1))
                         }))
                     ]
-                }, Statement::Assign { 
-                    name: "x".to_string(),
+                }), Statement::Assign { 
+                    target: AssignTarget::Variable("x".to_string()),
                     value: Expression::Call {
+                        callee: None,
                         name: "test".to_string(),
                         arguments: vec![Expression::Number(1)]
                     }
@@ -376,6 +378,210 @@ mod tests {
                 name: "exists".to_string(),
                 value: Expression::FileExists("input.txt".to_string())
             }, Statement::Print(Expression::Variable("exists".to_string()))]
+        );
+    }
+
+    #[test]
+    fn class_definition() {
+        let mut parser = Parser::new();
+        let state = parser.parse(r"
+class Point {
+    priv z = 0;
+    y = 1;
+    x = 5;
+
+    fn getDistance() {
+        return 1 + 2;
+    }
+}
+").unwrap();
+
+        println!("{:#?}", state);
+        assert_eq!(state, vec![Statement::Expression(Expression::Class { 
+            name: "Point".to_string(), 
+            inherit_from: None, 
+            fields: vec![
+                PrivateField("z".to_string(), Expression::Number(0)), 
+                PublicField("y".to_string(), Expression::Number(1)), 
+                PublicField("x".to_string(), Expression::Number(5))
+            ], 
+            methods: vec![
+                PublicMethod("getDistance".to_string(), FunctionDefinition { 
+                    name: "getDistance".to_string(), 
+                    parameters: vec![], 
+                    body: vec![Statement::Return(Some(Expression::Binary { 
+                        op: BinaryOp::Add, 
+                        left: Box::new(Expression::Number(1)),
+                        right: Box::new(Expression::Number(2))
+                    }))]
+                })]
+            })]
+        );
+    }
+
+    #[test]
+    fn class_member_value() {
+        let mut parser = Parser::new();
+        let state = parser.parse(r"
+class Point {
+    priv z = 0;
+    y = 1;
+    x = 5;
+
+    fn getDistance() {
+        return this.y + 2;
+    }
+}
+").unwrap();
+
+        println!("{:#?}", state);
+        assert_eq!(state, vec![Statement::Expression(Expression::Class { 
+            name: "Point".to_string(), 
+            inherit_from: None, 
+            fields: vec![
+                PrivateField("z".to_string(), Expression::Number(0)), 
+                PublicField("y".to_string(), Expression::Number(1)), 
+                PublicField("x".to_string(), Expression::Number(5))
+            ], 
+            methods: vec![
+                PublicMethod("getDistance".to_string(), FunctionDefinition { 
+                    name: "getDistance".to_string(), 
+                    parameters: vec![], 
+                    body: vec![Statement::Return(Some(Expression::Binary { 
+                        op: BinaryOp::Add, 
+                        left: Box::new(Expression::Member(MemberValue { object: Box::new(Expression::This), property: "y".to_string() })),
+                        right: Box::new(Expression::Number(2))
+                    }))]
+                })]
+            })]
+        );
+    }
+
+
+    #[test]
+    fn class_member_assign() {
+        let mut parser = Parser::new();
+        let state = parser.parse(r"
+class Point {
+    priv z = 0;
+    y = 1;
+    x = 5;
+
+    fn getDistance() {
+        this.y = this.y + 1;
+        return this.y + 2;
+    }
+}
+").unwrap();
+
+        println!("{:#?}", state);
+        assert_eq!(state, vec![Statement::Expression(Expression::Class { 
+            name: "Point".to_string(), 
+            inherit_from: None, 
+            fields: vec![
+                PrivateField("z".to_string(), Expression::Number(0)), 
+                PublicField("y".to_string(), Expression::Number(1)), 
+                PublicField("x".to_string(), Expression::Number(5))
+            ], 
+            methods: vec![
+                PublicMethod("getDistance".to_string(), FunctionDefinition { 
+                    name: "getDistance".to_string(), 
+                    parameters: vec![], 
+                    body: vec![
+                        Statement::Assign { 
+                            target: AssignTarget::Member(MemberValue { 
+                                object: Box::new(Expression::This), 
+                                property: "y".to_string() 
+                            }),
+                            value: Expression::Binary { 
+                                op: BinaryOp::Add, 
+                                left: Box::new(Expression::Member(MemberValue { 
+                                    object: Box::new(Expression::This), 
+                                    property: "y".to_string() 
+                                })), 
+                                right: Box::new(Expression::Number(1))
+                            } 
+                        },
+                        Statement::Return(Some(Expression::Binary { 
+                            op: BinaryOp::Add, 
+                            left: Box::new(Expression::Member(MemberValue { object: Box::new(Expression::This), property: "y".to_string() })),
+                            right: Box::new(Expression::Number(2))
+                    }))]
+                })]
+            })]
+        );
+    }
+
+    #[test]
+    fn class_member_access() {
+        let mut parser = Parser::new();
+        let state = parser.parse(r"
+class Point {
+    priv z = 0;
+    y = 1;
+    x = 5;
+
+    fn getDistance() {
+        return this.y + 2;
+    }
+}
+
+var point = Point(3, 4);
+var a = point.x;
+print(point.getDistance());
+point.color = 'red';
+").unwrap();
+
+        println!("{:#?}", state);
+        assert_eq!(state, vec![Statement::Expression(Expression::Class { 
+            name: "Point".to_string(), 
+            inherit_from: None, 
+            fields: vec![
+                PrivateField("z".to_string(), Expression::Number(0)), 
+                PublicField("y".to_string(), Expression::Number(1)), 
+                PublicField("x".to_string(), Expression::Number(5))
+            ], 
+            methods: vec![
+                PublicMethod("getDistance".to_string(), FunctionDefinition { 
+                    name: "getDistance".to_string(), 
+                    parameters: vec![], 
+                    body: vec![Statement::Return(Some(Expression::Binary { 
+                        op: BinaryOp::Add, 
+                        left: Box::new(Expression::Member(MemberValue { object: Box::new(Expression::This), property: "y".to_string() })),
+                        right: Box::new(Expression::Number(2))
+                    }))]
+                })]
+            }),
+            Statement::Var { 
+                name: "point".to_string(), 
+                value: Expression::Call { 
+                    callee: None, 
+                    name: "Point".to_string(), 
+                    arguments: vec![Expression::Number(3), Expression::Number(4)] 
+                }
+            },
+            Statement::Var { 
+                name: "a".to_string(), 
+                value: Expression::Member(MemberValue { 
+                    object: Box::new(Expression::Variable("point".to_string())), 
+                    property: "x".to_string() 
+                })
+            }, 
+            Statement::Print(Expression::Call { 
+                callee: Some(MemberValue { 
+                    object: Box::new(Expression::Variable("point".to_string())), 
+                    property: "getDistance".to_string() 
+                }),
+                name: "point".to_string(), 
+                arguments: vec![] 
+            }),
+            Statement::Assign { 
+                target: AssignTarget::Member(MemberValue { 
+                    object: Box::new(Expression::Variable("point".to_string())), 
+                    property: "color".to_string() 
+                }), 
+                value: Expression::String("red".to_string())
+            }]
         );
     }
 }
