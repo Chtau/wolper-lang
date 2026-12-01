@@ -22,6 +22,8 @@ pub(crate) struct Environment {
 }
 
 impl Environment {
+    // used in tests
+    #[allow(dead_code)]
     pub fn default() -> Self {
         Self {
             compiler_trace: false,

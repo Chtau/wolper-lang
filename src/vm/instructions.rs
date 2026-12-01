@@ -60,6 +60,7 @@ pub(crate) enum Instruction {
     Halt,
     NoOp,
     Push(Value),
+    #[allow(dead_code)]
     Pop,
     Load(usize),
     Store(usize),

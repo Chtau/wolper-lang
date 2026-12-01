@@ -10,7 +10,7 @@ mod parser;
 mod vm;
 
 #[derive(Parser)]
-#[command(about = "Wolper(dinger) Programming language CLI.")]
+#[command(about = "Wolper(dinger) Programming language runtime.")]
 struct Args {
     /// Path to the repository where the dev container should be created.
     #[arg(long)]
