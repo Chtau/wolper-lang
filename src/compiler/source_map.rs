@@ -5,6 +5,13 @@ pub(crate) struct SourceSpan {
     pub(crate) end: usize,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SourceLocation {
+    pub(crate) file: String,
+    pub(crate) line: usize,
+    pub(crate) column: usize,
+}
+
 /// Position of an instruction in the source.
 #[derive(Clone, Copy)]
 pub(crate) struct InstructionSource {
@@ -24,22 +31,30 @@ pub(crate) struct SourceFile {
 pub(crate) struct SourceMap {
     files: Vec<SourceFile>,
     instructions: Vec<Option<InstructionSource>>,
+    disabled: bool,
 }
 
 impl SourceMap {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(disabled: bool) -> Self {
         Self {
             files: vec![],
             instructions: vec![],
+            disabled,
         }
     }
 
     pub(crate) fn clear(&mut self) {
+        if self.disabled {
+            return;
+        }
         self.files = vec![];
         self.instructions = vec![];
     }
 
     pub(crate) fn add_file(&mut self, file: &str, code: &str) {
+        if self.disabled {
+            return;
+        }
         self.files.push(SourceFile {
             name: file.to_string(),
             text: code.to_string(),
@@ -54,6 +69,9 @@ impl SourceMap {
         file: usize,
         span: SourceSpan,
     ) {
+        if self.disabled {
+            return;
+        }
         if self.instructions.len() < end {
             self.instructions.resize_with(end, || None);
         }
@@ -64,13 +82,20 @@ impl SourceMap {
         }
     }
 
-    /// Return a file, line and Unicode-scalar column for an instruction.
-    pub(crate) fn location(&self, instruction: usize) -> Option<(&str, usize, usize)> {
+    /// Return source location for a instruction.
+    pub(crate) fn location(&self, instruction: usize) -> Option<SourceLocation> {
+        if self.disabled {
+            return None;
+        }
         let entry = self.instructions.get(instruction)?.as_ref()?;
         let file = self.files.get(entry.file)?;
         let prefix = file.text.get(..entry.span.start)?;
         let line = prefix.bytes().filter(|b| *b == b'\n').count() + 1;
         let column = prefix.rsplit('\n').next()?.chars().count() + 1;
-        Some((&file.name, line, column))
+        Some(SourceLocation {
+            file: file.name.to_string(),
+            line,
+            column,
+        })
     }
 }

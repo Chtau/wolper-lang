@@ -19,6 +19,7 @@ use crate::{
 pub(crate) struct Environment {
     pub compiler_trace: bool,
     pub vm_trace: bool,
+    pub disable_source_map: bool,
 }
 
 impl Environment {
@@ -28,6 +29,7 @@ impl Environment {
         Self {
             compiler_trace: false,
             vm_trace: false,
+            disable_source_map: false,
         }
     }
 }
@@ -687,7 +689,7 @@ impl VM {
         let mut trace = String::new();
         let failing_pc = self.runtime.pc.saturating_sub(1);
         let describe = |pc| match source_map.location(pc) {
-            Some((file, line, column)) => format!("{file}:{line}:{column}"),
+            Some(location) => format!("{}:{}:{}", location.file, location.line, location.column),
             None => format!("instruction {pc}"),
         };
         trace.push_str(&format!("\n\nCall stack:\n  at {}", describe(failing_pc)));

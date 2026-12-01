@@ -24,11 +24,15 @@ struct Args {
     /// Activate vm trace output.
     #[arg(long)]
     vm_trace: Option<bool>,
+    /// Disable instruction source code mapping.
+    #[arg(long)]
+    disable_source_map: Option<bool>,
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
 
+    let disable_source_map = args.disable_source_map.or(Some(false)).unwrap();
     let compiler_trace = args.compiler_trace.or(Some(false)).unwrap();
     let vm_trace = args.vm_trace.or(Some(false)).unwrap();
     let code_entry_point = args
@@ -48,6 +52,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut vm = VM::new(Environment {
         compiler_trace,
         vm_trace,
+        disable_source_map,
     });
     vm.run(code, file)?;
     Ok(())

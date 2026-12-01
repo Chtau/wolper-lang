@@ -45,7 +45,7 @@ impl Compiler {
             global_functions: HashMap::new(),
             call_placeholders: HashMap::new(),
             class_table: HashMap::new(),
-            source_map: SourceMap::new(),
+            source_map: SourceMap::new(env.disable_source_map),
         }
     }
 
