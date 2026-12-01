@@ -90,6 +90,7 @@ impl Parser {
                     "this" => tokens.push(Token::This),
                     "priv" => tokens.push(Token::Private),
                     "class" => tokens.push(Token::Class),
+                    "throw" => tokens.push(Token::Throw),
                     _ => tokens.push(Token::Identifier(value)),
                 }
 
@@ -515,6 +516,13 @@ impl Parser {
                 let expr = self.parse_expression(0)?;
                 self.advance(); // close parameters )
                 Statement::Print(expr)
+            }
+            Token::Throw => {
+                self.advance();
+                self.advance(); // open parameters (
+                let expr = self.parse_expression(0)?;
+                self.advance(); // close parameters )
+                Statement::Throw(expr)
             }
             Token::If => {
                 self.advance();

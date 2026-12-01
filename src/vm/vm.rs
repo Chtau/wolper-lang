@@ -323,6 +323,15 @@ impl VM {
                         );
                     }
                 }
+                Instruction::Throw => {
+                    let v = self.runtime.stack.pop();
+                    if let Some(output) = v {
+                        let trace = self.format_call_stack();
+                        anyhow::bail!("{}{trace}", output)
+                    } else {
+                        anyhow::bail!("throw is missing its message")
+                    }
+                }
                 Instruction::Return => {
                     let frame = self
                         .runtime
@@ -666,5 +675,20 @@ impl VM {
             .with_context(|| format!("failed to create directory {parent:?}"))?;
 
         Ok(std::fs::canonicalize(parent)?.join(file_name))
+    }
+
+    fn format_call_stack(&self) -> String {
+        let mut trace = String::new();
+        let failing_pc = self.runtime.pc.saturating_sub(1);
+        trace.push_str(&format!("\n\nCall stack:\n  at instruction {failing_pc}"));
+
+        for frame in self.runtime.frames.iter().rev() {
+            if frame.return_pc != usize::MAX {
+                let call_site = frame.return_pc.saturating_sub(1);
+                trace.push_str(&format!("\n  called from instruction {call_site}"));
+            }
+        }
+
+        trace
     }
 }

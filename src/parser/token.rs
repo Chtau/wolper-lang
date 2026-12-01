@@ -31,6 +31,7 @@ pub(super) enum Token {
     This,
     Private,
     Class,
+    Throw,
 
     ReadFile,
     WriteFile,

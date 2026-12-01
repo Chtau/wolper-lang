@@ -79,6 +79,7 @@ pub(crate) enum Statement {
         value: Expression,
     },
     Print(Expression),
+    Throw(Expression),
     If {
         condition: Expression,
         then_branch: Vec<Statement>,

@@ -684,4 +684,38 @@ point.color = 'red';
             ]
         );
     }
+
+    #[test]
+    fn throw_error() {
+        let mut parser = Parser::new();
+        let state = parser.parse("throw('error message');").unwrap();
+
+        println!("{:#?}", state);
+        assert_eq!(
+            state,
+            vec![Statement::Throw(Expression::String(
+                "error message".to_string()
+            ))]
+        );
+    }
+
+    #[test]
+    fn throw_error_variable() {
+        let mut parser = Parser::new();
+        let state = parser
+            .parse("var message = 'error message';\nthrow(message);")
+            .unwrap();
+
+        println!("{:#?}", state);
+        assert_eq!(
+            state,
+            vec![
+                Statement::Var {
+                    name: "message".to_string(),
+                    value: Expression::String("error message".to_string())
+                },
+                Statement::Throw(Expression::Variable("message".to_string()))
+            ]
+        );
+    }
 }

@@ -413,4 +413,40 @@ print(point.getDistance());
         );
         assert!(state.iter().any(|instruction| matches!(instruction, Instruction::CallMethod { name, argument_count: 0 } if name == "getDistance")));
     }
+
+    #[test]
+    fn throw_error() {
+        let mut compiler = Compiler::new(&Environment::default());
+        let instructions = compiler.compile("throw('error message');").unwrap();
+
+        println!("{:#?}", instructions);
+        assert_eq!(
+            instructions,
+            vec![
+                Instruction::Push(Value::String("error message".to_string())),
+                Instruction::Throw,
+                Instruction::Halt,
+            ]
+        );
+    }
+
+    #[test]
+    fn throw_error_variable() {
+        let mut compiler = Compiler::new(&Environment::default());
+        let instructions = compiler
+            .compile("var message = 'error message';\nthrow(message);")
+            .unwrap();
+
+        println!("{:#?}", instructions);
+        assert_eq!(
+            instructions,
+            vec![
+                Instruction::Push(Value::String("error message".to_string())),
+                Instruction::Store(0),
+                Instruction::Load(0),
+                Instruction::Throw,
+                Instruction::Halt,
+            ]
+        );
+    }
 }

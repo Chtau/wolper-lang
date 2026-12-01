@@ -284,6 +284,10 @@ impl Compiler {
                 self.code_gen_expression(slot_index, expression, instructions)?;
                 instructions.push(Instruction::Print);
             }
+            Statement::Throw(expression) => {
+                self.code_gen_expression(slot_index, expression, instructions)?;
+                instructions.push(Instruction::Throw);
+            }
             Statement::If {
                 condition,
                 then_branch,

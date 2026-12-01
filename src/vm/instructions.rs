@@ -76,6 +76,7 @@ pub(crate) enum Instruction {
     JumpIfFalse(usize),
     Read,
     Print,
+    Throw,
     Return,
     ReturnValue,
     Call {
@@ -126,6 +127,7 @@ impl Display for Instruction {
             Instruction::JumpIfFalse(_) => "JUMP_IF_FALSE",
             Instruction::Read => "READ_STRING",
             Instruction::Print => "PRINT",
+            Instruction::Throw => "THROW",
             Instruction::Return => "RETURN",
             Instruction::ReturnValue => "RETURN_VALUE",
             Instruction::Call {
