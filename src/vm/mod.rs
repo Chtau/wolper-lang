@@ -1,2 +1,4 @@
+pub(crate) mod instructions;
 pub(crate) mod vm;
-pub(crate) use vm::{Environment, Instruction, Value, VM};
+pub(crate) use instructions::{Instruction, Value};
+pub(crate) use vm::{Environment, VM};

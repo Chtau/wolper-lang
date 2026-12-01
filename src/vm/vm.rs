@@ -1,129 +1,30 @@
 use std::{
-    fmt::{self, Debug, Display}, io::{self, BufRead, BufReader, Write}, path::{Path, PathBuf}
+    fmt::Debug,
+    io::{self, BufRead, BufReader, Write},
+    path::{Path, PathBuf},
 };
 
 use anyhow::Context;
 use console::style;
 
-use crate::{compiler::Compiler, vm::Value::Integer};
+use crate::{
+    compiler::Compiler,
+    vm::{
+        Instruction,
+        Value::{self, Integer},
+    },
+};
 
 #[derive(Debug, Clone)]
-pub(crate) struct Environment {
-
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Value {
-    Integer(i64),
-    String(String),
-    Boolean(bool),
-}
-
-impl Display for Value {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let value = match self {
-            Value::Integer(i) => format!("{}", i),
-            Value::String(s) => format!("{}", s),
-            Value::Boolean(value) => format!("{}", value),
-        };
-        write!(f, "{}", value)
-    }
-}
-
-impl Value {
-    fn to_dev(&self) -> String {
-        let value = match self {
-            Value::Integer(i) => format!("i_{}", i),
-            Value::String(s) => format!("s_{}", s),
-            Value::Boolean(value) => format!("{}", value),
-        };
-        format!("{}", style(value).green().bold())
-    }
-}
-
-#[derive(Debug, PartialEq)]
-pub(crate) enum Instruction {
-    Halt,
-    NoOp,
-    Push(Value),
-    Pop,
-    Load(usize),
-    Store(usize),
-
-    Add,
-    Sub,
-    Mul,
-    Div,
-    Equal,
-    LessThan,
-
-    Jump(usize),
-    JumpIfFalse(usize),
-    Read,
-    Print,
-    Return,
-    ReturnValue,
-    Call {
-        target: usize,
-        argument_count: usize,
-        local_count: usize
-    },
-    FileRead,
-    FileWrite,
-    FileDelete,
-    FileExists,
-} 
-
-impl Display for Instruction {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let op = match self {
-            Instruction::Halt => "HALT",
-            Instruction::NoOp => "NOOP",
-            Instruction::Push(_value) => "PUSH",
-            Instruction::Add => "ADD",
-            Instruction::Pop => "POP",
-            Instruction::Load(_) => "LOAD",
-            Instruction::Store(_) => "STORE",
-            Instruction::Sub => "SUB",
-            Instruction::Mul => "MUL",
-            Instruction::Div => "DIV",
-            Instruction::Equal => "EQUAL",
-            Instruction::LessThan => "LESS_THAN",
-            Instruction::Jump(_) => "JUMP",
-            Instruction::JumpIfFalse(_) => "JUMP_IF_FALSE",
-            Instruction::Read => "READ_STRING",
-            Instruction::Print => "PRINT",
-            Instruction::Return => "RETURN",
-            Instruction::ReturnValue => "RETURN_VALUE",
-            Instruction::Call { target: _, argument_count: _, local_count: _ } => "CALL",
-            Instruction::FileRead => "FILE_READ",
-            Instruction::FileWrite => "FILE_WRITE",
-            Instruction::FileDelete => "FILE_DELETE",
-            Instruction::FileExists => "FILE_EXISTS"
-        };
-        let suffix: Option<String> = match self {
-            Instruction::Push(value) => Some(format!("{}", value.to_dev())),
-            Instruction::Load(value) => Some(format!("{}", style(value).cyan().bold())),
-            Instruction::Store(value) => Some(format!("{}", style(value).cyan().bold())),
-            Instruction::Jump(value) => Some(format!("{}", style(value).yellow().bold())),
-            Instruction::JumpIfFalse(value) => Some(format!("{}", style(value).yellow().bold())),
-            Instruction::Call { target, argument_count, local_count } => 
-                Some(format!("target:{} args: {} locals: {}", target, argument_count, local_count)),
-            _ => None,
-        };
-        if let Some(su) = suffix {
-            write!(f, "{} {}", style(op).blue().bold(), su)
-        } else {
-            write!(f, "{}", style(op).blue().bold())
-        }
-    }
-}
+pub(crate) struct Environment {}
 
 #[derive(Debug, Clone)]
 struct CallFrame {
     return_pc: usize,
     locals: Vec<Option<Value>>,
-    stack_base: usize
+    stack_base: usize,
+    receiver: Option<Value>,
+    initializing: bool,
 }
 
 pub(crate) struct Runtime {
@@ -134,18 +35,20 @@ pub(crate) struct Runtime {
 
 pub(crate) struct VM {
     env: Environment,
-    runtime: Runtime
+    runtime: Runtime,
 }
 
 impl VM {
     pub(crate) fn new() -> VM {
-        VM { 
-            env: { Environment {  } },
-            runtime: { Runtime { 
-                pc: 0, 
-                stack: vec![], 
-                frames: vec![]
-            }}
+        VM {
+            env: { Environment {} },
+            runtime: {
+                Runtime {
+                    pc: 0,
+                    stack: vec![],
+                    frames: vec![],
+                }
+            },
         }
     }
 
@@ -159,10 +62,17 @@ impl VM {
             println!("             {}", msg);
         }
 
-        self.runtime.frames.push(CallFrame { 
+        self.runtime = Runtime {
+            pc: 0,
+            stack: vec![],
+            frames: vec![],
+        };
+        self.runtime.frames.push(CallFrame {
             return_pc: usize::MAX,
-            locals: vec![None;100],
-            stack_base: 0
+            locals: vec![None; 100],
+            stack_base: 0,
+            receiver: None,
+            initializing: false,
         });
 
         loop {
@@ -177,23 +87,31 @@ impl VM {
                 Instruction::Halt => {
                     println!("Exit code from instruction");
                     break;
-                },
-                Instruction::NoOp => { },
+                }
+                Instruction::NoOp => {}
                 Instruction::Push(value) => {
                     self.runtime.stack.push(value.to_owned());
-                },
+                }
                 Instruction::Add => {
                     let b = self.runtime.stack.pop();
                     let a = self.runtime.stack.pop();
 
                     if b.is_none() || a.is_none() {
-                        println!("{} => {} Missing value on the stack", Instruction::NoOp, style("reason:").red());
+                        println!(
+                            "{} => {} Missing value on the stack",
+                            Instruction::NoOp,
+                            style("reason:").red()
+                        );
                         continue;
                     }
                     let b_int = if let Some(Integer(b_i)) = b {
                         b_i
                     } else {
-                        println!("{} => {} Value b from the stack is not a valid value", Instruction::NoOp, style("reason:").red());
+                        println!(
+                            "{} => {} Value b from the stack is not a valid value",
+                            Instruction::NoOp,
+                            style("reason:").red()
+                        );
                         continue;
                     };
 
@@ -208,27 +126,49 @@ impl VM {
                         instruction_additional_line(format!("Value: {}", &value.to_dev()));
                         self.runtime.stack.push(value);
                     } else {
-                        println!("{} => {} Value a from the stack is not supported for string concat", Instruction::NoOp, style("reason:").red());
+                        println!(
+                            "{} => {} Value a from the stack is not supported for string concat",
+                            Instruction::NoOp,
+                            style("reason:").red()
+                        );
                         continue;
                     }
-                },
+                }
                 Instruction::Pop => {
                     let value = self.runtime.stack.pop().unwrap();
-                    instruction_additional_line(format!("Removed value from stack: {}", &value.to_dev()));
-                },
+                    instruction_additional_line(format!(
+                        "Removed value from stack: {}",
+                        &value.to_dev()
+                    ));
+                }
                 Instruction::Load(slot) => {
                     let value_opt = self.runtime.frames.last().unwrap().locals.get(*slot);
                     if let Some(Some(value)) = value_opt {
                         instruction_additional_line(format!("Value: {}", value.to_dev()));
                         self.runtime.stack.push(value.clone());
                     } else {
-                        println!("{} => {} Stack is empty", Instruction::NoOp, style("reason:").red());
+                        println!(
+                            "{} => {} Stack is empty",
+                            Instruction::NoOp,
+                            style("reason:").red()
+                        );
                     }
-                },
+                }
                 Instruction::Store(slot) => {
-                    let value = self.runtime.stack.pop().unwrap();
-                    self.runtime.frames.last_mut().unwrap().locals.insert(*slot, Some(value));
-                },
+                    let value = self
+                        .runtime
+                        .stack
+                        .pop()
+                        .ok_or_else(|| anyhow::anyhow!("missing value to store"))?;
+                    self.runtime
+                        .frames
+                        .last_mut()
+                        .unwrap()
+                        .locals
+                        .get_mut(*slot)
+                        .map(|local| *local = Some(value))
+                        .ok_or_else(|| anyhow::anyhow!("invalid local slot {}", slot))?;
+                }
                 Instruction::Sub => {
                     let values = self.get_integer_stack_values();
                     if let Some((a, b)) = values {
@@ -238,7 +178,7 @@ impl VM {
                     } else {
                         continue;
                     }
-                },
+                }
                 Instruction::Mul => {
                     let values = self.get_integer_stack_values();
                     if let Some((a, b)) = values {
@@ -248,7 +188,7 @@ impl VM {
                     } else {
                         continue;
                     }
-                },
+                }
                 Instruction::Div => {
                     let values = self.get_integer_stack_values();
                     if let Some((a, b)) = values {
@@ -258,7 +198,7 @@ impl VM {
                     } else {
                         continue;
                     }
-                },
+                }
                 Instruction::Equal => {
                     let values = self.get_integer_stack_values();
                     if let Some((a, b)) = values {
@@ -268,7 +208,7 @@ impl VM {
                     } else {
                         continue;
                     }
-                },
+                }
                 Instruction::LessThan => {
                     let values = self.get_integer_stack_values();
                     if let Some((a, b)) = values {
@@ -278,17 +218,23 @@ impl VM {
                     } else {
                         continue;
                     }
-                },
+                }
                 Instruction::Jump(pc) => {
                     self.runtime.pc = *pc;
-                },
+                }
                 Instruction::JumpIfFalse(pc) => {
                     let v = self.runtime.stack.pop();
                     if let Some(Value::Boolean(b)) = v {
                         instruction_additional_line(format!("Value: {}", &b));
                         if !b {
                             if pc >= &code_instructions.len() {
-                                println!("{} => {} Jump target is out of range. Code: {} PC: {}", Instruction::NoOp, style("reason:").red(), &code_instructions.len(), pc);
+                                println!(
+                                    "{} => {} Jump target is out of range. Code: {} PC: {}",
+                                    Instruction::NoOp,
+                                    style("reason:").red(),
+                                    &code_instructions.len(),
+                                    pc
+                                );
                                 continue;
                             }
                             self.runtime.pc = *pc;
@@ -296,34 +242,56 @@ impl VM {
                         }
                     } else {
                         if v.is_some() {
-                            println!("{} => {} Stack value has wrong type: {}", Instruction::NoOp, style("reason:").red(), v.unwrap());
+                            println!(
+                                "{} => {} Stack value has wrong type: {}",
+                                Instruction::NoOp,
+                                style("reason:").red(),
+                                v.unwrap()
+                            );
                         } else {
-                            println!("{} => {} Stack is empty", Instruction::NoOp, style("reason:").red());
+                            println!(
+                                "{} => {} Stack is empty",
+                                Instruction::NoOp,
+                                style("reason:").red()
+                            );
                         }
                     }
-                },
+                }
                 Instruction::Read => {
                     let mut line = String::new();
                     let bytes = BufReader::new(io::stdin()).read_line(&mut line)?;
 
                     if bytes == 0 {
-                        println!("{} => {} Expected string input, reached EOF", Instruction::NoOp, style("reason:").red());
+                        println!(
+                            "{} => {} Expected string input, reached EOF",
+                            Instruction::NoOp,
+                            style("reason:").red()
+                        );
                         continue;
                     }
 
-                    self.runtime.stack.push(Value::String(line.trim().to_string()));
-                },
+                    self.runtime
+                        .stack
+                        .push(Value::String(line.trim().to_string()));
+                }
                 Instruction::Print => {
                     let v = self.runtime.stack.pop();
                     if let Some(output) = v {
                         writeln!(&mut io::stdout(), "{output}")?;
                         io::stdout().flush()?;
                     } else {
-                        println!("{} => {} Stack is empty", Instruction::NoOp, style("reason:").red());
+                        println!(
+                            "{} => {} Stack is empty",
+                            Instruction::NoOp,
+                            style("reason:").red()
+                        );
                     }
-                },
+                }
                 Instruction::Return => {
-                    let frame = self.runtime.frames.pop()
+                    let frame = self
+                        .runtime
+                        .frames
+                        .pop()
                         .ok_or_else(|| anyhow::anyhow!("return outside a function"))?;
 
                     if frame.return_pc == usize::MAX {
@@ -331,11 +299,20 @@ impl VM {
                     }
                     _ = self.runtime.stack.split_off(frame.stack_base);
                     self.runtime.pc = frame.return_pc;
-                },
+                    if frame.initializing {
+                        self.runtime.stack.push(frame.receiver.unwrap());
+                    }
+                }
                 Instruction::ReturnValue => {
-                    let frame = self.runtime.frames.pop()
+                    let frame = self
+                        .runtime
+                        .frames
+                        .pop()
                         .ok_or_else(|| anyhow::anyhow!("return outside a function"))?;
-                    let value = self.runtime.stack.pop()
+                    let value = self
+                        .runtime
+                        .stack
+                        .pop()
                         .ok_or_else(|| anyhow::anyhow!("return value missing from stack"))?;
 
                     if frame.return_pc == usize::MAX {
@@ -345,13 +322,20 @@ impl VM {
                     _ = self.runtime.stack.split_off(frame.stack_base);
                     self.runtime.pc = frame.return_pc;
                     self.runtime.stack.push(value);
-                },
-                Instruction::Call { target, argument_count, local_count } => {
+                }
+                Instruction::Call {
+                    target,
+                    argument_count,
+                    local_count,
+                } => {
                     if local_count < argument_count {
                         anyhow::bail!("function local count is smaller than its argument count");
                     }
 
-                    let split_at = self.runtime.stack.len()
+                    let split_at = self
+                        .runtime
+                        .stack
+                        .len()
                         .checked_sub(*argument_count)
                         .ok_or_else(|| anyhow::anyhow!("not enough arguments on the stack"))?;
 
@@ -367,28 +351,38 @@ impl VM {
                     self.runtime.frames.push(CallFrame {
                         return_pc: self.runtime.pc,
                         locals: caller_locals,
-                        stack_base
+                        stack_base,
+                        receiver: None,
+                        initializing: false,
                     });
                     self.runtime.pc = *target;
-                },
+                }
                 Instruction::FileRead => {
                     let v = self.runtime.stack.pop();
                     if let Some(Value::String(path)) = v {
                         let contents = std::fs::read_to_string(Self::file_path(&path)?)?;
-                        self.runtime.stack.push(Value::String(contents));    
+                        self.runtime.stack.push(Value::String(contents));
                     } else {
-                        println!("{} => {} Stack is empty", Instruction::NoOp, style("reason:").red());
+                        println!(
+                            "{} => {} Stack is empty",
+                            Instruction::NoOp,
+                            style("reason:").red()
+                        );
                     }
-                },
+                }
                 Instruction::FileWrite => {
                     let v = self.runtime.stack.pop();
                     if let Some(Value::String(path)) = v {
                         let write_value = self.runtime.stack.pop().unwrap();
                         std::fs::write(Self::file_path(&path)?, format!("{}", write_value))?;
                     } else {
-                        println!("{} => {} Stack is empty", Instruction::NoOp, style("reason:").red());
+                        println!(
+                            "{} => {} Stack is empty",
+                            Instruction::NoOp,
+                            style("reason:").red()
+                        );
                     }
-                },
+                }
                 Instruction::FileDelete => {
                     let v = self.runtime.stack.pop();
                     if let Some(Value::String(path)) = v {
@@ -399,22 +393,190 @@ impl VM {
                             self.runtime.stack.push(Value::Boolean(false));
                         }
                     } else {
-                        println!("{} => {} Stack is empty", Instruction::NoOp, style("reason:").red());
+                        println!(
+                            "{} => {} Stack is empty",
+                            Instruction::NoOp,
+                            style("reason:").red()
+                        );
                     }
-                },
+                }
                 Instruction::FileExists => {
                     let v = self.runtime.stack.pop();
                     if let Some(Value::String(path)) = v {
                         let p = std::fs::canonicalize(path);
-                        self.runtime.stack.push(Value::Boolean(p.is_ok()));    
+                        self.runtime.stack.push(Value::Boolean(p.is_ok()));
                     } else {
-                        println!("{} => {} Stack is empty", Instruction::NoOp, style("reason:").red());
+                        println!(
+                            "{} => {} Stack is empty",
+                            Instruction::NoOp,
+                            style("reason:").red()
+                        );
                     }
-                },
+                }
+                Instruction::ClassInfo { .. } => {}
+                Instruction::This => {
+                    let receiver = self
+                        .runtime
+                        .frames
+                        .last()
+                        .and_then(|f| f.receiver.clone())
+                        .ok_or_else(|| anyhow::anyhow!("this outside a method or initializer"))?;
+                    self.runtime.stack.push(receiver);
+                }
+                Instruction::SetField(name) => {
+                    let value = self
+                        .runtime
+                        .stack
+                        .pop()
+                        .ok_or_else(|| anyhow::anyhow!("missing field value"))?;
+                    let receiver = self
+                        .runtime
+                        .stack
+                        .pop()
+                        .ok_or_else(|| anyhow::anyhow!("missing object"))?;
+                    let Value::Object(object) = receiver else {
+                        anyhow::bail!("field access on non-object");
+                    };
+                    let allowed = self.runtime.frames.last().and_then(|f| f.receiver.as_ref()).is_some_and(|v| matches!(v, Value::Object(o) if o.borrow().class == object.borrow().class));
+                    let mut obj = object.borrow_mut();
+                    if obj.private_fields.contains(name) && !allowed {
+                        anyhow::bail!("private field '{}'", name);
+                    }
+                    if !obj.fields.contains_key(name)
+                        && !self
+                            .runtime
+                            .frames
+                            .last()
+                            .is_some_and(|f| f.initializing && allowed)
+                    {
+                        anyhow::bail!("unknown field '{}'", name);
+                    }
+                    obj.fields.insert(name.clone(), value);
+                }
+                Instruction::GetField(name) => {
+                    let receiver = self
+                        .runtime
+                        .stack
+                        .pop()
+                        .ok_or_else(|| anyhow::anyhow!("missing object"))?;
+                    let Value::Object(object) = receiver else {
+                        anyhow::bail!("field access on non-object");
+                    };
+                    let obj = object.borrow();
+                    let allowed = self
+                        .runtime
+                        .frames
+                        .last()
+                        .and_then(|f| f.receiver.as_ref())
+                        .is_some_and(
+                            |v| matches!(v, Value::Object(o) if o.borrow().class == obj.class),
+                        );
+                    if obj.private_fields.contains(name) && !allowed {
+                        anyhow::bail!("private field '{}'", name);
+                    }
+                    let value = obj
+                        .fields
+                        .get(name)
+                        .cloned()
+                        .ok_or_else(|| anyhow::anyhow!("unknown field '{}'", name))?;
+                    self.runtime.stack.push(value);
+                }
+                Instruction::CallMethod {
+                    name,
+                    argument_count,
+                } => {
+                    let split = self
+                        .runtime
+                        .stack
+                        .len()
+                        .checked_sub(argument_count + 1)
+                        .ok_or_else(|| anyhow::anyhow!("missing method receiver or arguments"))?;
+                    let mut values = self.runtime.stack.split_off(split);
+                    let receiver = values.remove(0);
+                    let Value::Object(object) = &receiver else {
+                        anyhow::bail!("method call on non-object");
+                    };
+                    let obj = object.borrow();
+                    let method = obj
+                        .methods
+                        .get(name)
+                        .cloned()
+                        .ok_or_else(|| anyhow::anyhow!("unknown method '{}'", name))?;
+                    let allowed = self
+                        .runtime
+                        .frames
+                        .last()
+                        .and_then(|f| f.receiver.as_ref())
+                        .is_some_and(
+                            |v| matches!(v, Value::Object(o) if o.borrow().class == obj.class),
+                        );
+                    if method.private && !allowed {
+                        anyhow::bail!("private method '{}'", name);
+                    }
+                    if *argument_count != method.arity {
+                        anyhow::bail!(
+                            "method '{}' expects {} arguments, got {}",
+                            name,
+                            method.arity,
+                            argument_count
+                        );
+                    }
+                    drop(obj);
+                    let mut locals = vec![None; method.local_count];
+                    for (i, value) in values.into_iter().enumerate() {
+                        locals[i] = Some(value);
+                    }
+                    self.runtime.frames.push(CallFrame {
+                        return_pc: self.runtime.pc,
+                        locals,
+                        stack_base: self.runtime.stack.len(),
+                        receiver: Some(receiver),
+                        initializing: false,
+                    });
+                    self.runtime.pc = method.target;
+                }
+                Instruction::NewObject {
+                    target,
+                    argument_count,
+                    local_count,
+                } => {
+                    if *argument_count != 0 {
+                        anyhow::bail!("constructors do not accept arguments");
+                    }
+                    let Some(Instruction::ClassInfo {
+                        name,
+                        private_fields,
+                        methods,
+                    }) = code_instructions.get(*target)
+                    else {
+                        anyhow::bail!("invalid class initializer");
+                    };
+                    let object = Value::Object(std::rc::Rc::new(std::cell::RefCell::new(
+                        crate::vm::instructions::Object {
+                            class: name.clone(),
+                            fields: Default::default(),
+                            private_fields: private_fields.clone(),
+                            methods: methods.clone(),
+                        },
+                    )));
+                    self.runtime.frames.push(CallFrame {
+                        return_pc: self.runtime.pc,
+                        locals: vec![None; *local_count],
+                        stack_base: self.runtime.stack.len(),
+                        receiver: Some(object),
+                        initializing: true,
+                    });
+                    self.runtime.pc = *target;
+                }
             }
         }
 
         Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn local_value(&self, slot: usize) -> Option<&Value> {
+        self.runtime.frames.first()?.locals.get(slot)?.as_ref()
     }
 
     fn get_integer_stack_values(&mut self) -> Option<(i64, i64)> {
@@ -422,19 +584,31 @@ impl VM {
         let a = self.runtime.stack.pop();
 
         if b.is_none() || a.is_none() {
-            println!("{} => {} Missing value on the stack", Instruction::NoOp, style("reason:").red());
+            println!(
+                "{} => {} Missing value on the stack",
+                Instruction::NoOp,
+                style("reason:").red()
+            );
             return None;
         }
         let b_int = if let Some(Integer(b_i)) = b {
             b_i
         } else {
-            println!("{} => {} Value b from the stack is not a valid value", Instruction::NoOp, style("reason:").red());
+            println!(
+                "{} => {} Value b from the stack is not a valid value",
+                Instruction::NoOp,
+                style("reason:").red()
+            );
             return None;
         };
         let a_int = if let Some(Integer(a_i)) = a {
             a_i
         } else {
-            println!("{} => {} Value a from the stack is not a valid value", Instruction::NoOp, style("reason:").red());
+            println!(
+                "{} => {} Value a from the stack is not a valid value",
+                Instruction::NoOp,
+                style("reason:").red()
+            );
             return None;
         };
         Some((a_int, b_int))

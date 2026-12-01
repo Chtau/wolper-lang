@@ -467,10 +467,19 @@ impl Parser {
                     ),
                 };
 
-                left = Expression::Member(MemberValue {
-                    object: Box::new(left),
-                    property,
-                });
+                let member = MemberValue { object: Box::new(left), property };
+                if self.peek() == Token::LeftParen {
+                    self.advance();
+                    let mut arguments = vec![];
+                    while self.peek() != Token::RightParen {
+                        arguments.push(self.parse_expression(0)?);
+                        if self.peek() == Token::Comma { self.advance(); } else { break; }
+                    }
+                    if self.advance() != Token::RightParen { anyhow::bail!("expected ')' after arguments"); }
+                    left = Expression::Call { name: member.property.clone(), callee: Some(member), arguments };
+                } else {
+                    left = Expression::Member(member);
+                }
                 continue;
             }
             

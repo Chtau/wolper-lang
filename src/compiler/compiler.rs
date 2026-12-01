@@ -2,36 +2,55 @@ use std::collections::HashMap;
 
 use anyhow::{Ok, bail};
 
-use crate::{parser::{BinaryOp, Expression, Parser, Statement, parser::{AssignTarget, FunctionDefinition, MemberValue}}, vm::{Environment, Instruction, Value}};
+use crate::{
+    parser::{
+        BinaryOp, Expression, Parser, Statement,
+        parser::{AssignTarget, ClassField, ClassMethod, FunctionDefinition, MemberValue},
+    },
+    vm::{Environment, Instruction, Value, instructions::MethodInfo},
+};
 
 struct FunctionInfo {
     entry_pc: usize,
     arity: usize,
-    local_count: usize
+    local_count: usize,
 }
 
-struct FunctionPlaceholder {
-    call_instructions: Vec<usize>
+struct Placeholder {
+    call_instructions: Vec<(usize, usize)>,
+}
+
+struct ClassDefinition {
+    initializer_addr: usize,
+    methods: HashMap<String, usize>,
 }
 
 pub(crate) struct Compiler {
     parser: Parser,
     env: Environment,
-    function_tables: HashMap<String, FunctionInfo>,
-    function_placeholders: HashMap<String, FunctionPlaceholder>
+    function_table: Vec<FunctionInfo>,
+    global_functions: HashMap<String, usize>,
+    call_placeholders: HashMap<String, Placeholder>,
+    class_table: HashMap<String, ClassDefinition>,
 }
 
 impl Compiler {
     pub(crate) fn new(env: &Environment) -> Self {
-        Self { 
+        Self {
             parser: Parser::new(),
             env: env.clone(),
-            function_tables: HashMap::new(),
-            function_placeholders: HashMap::new()
+            function_table: Vec::new(),
+            global_functions: HashMap::new(),
+            call_placeholders: HashMap::new(),
+            class_table: HashMap::new(),
         }
     }
 
     pub(crate) fn compile(&mut self, code: &str) -> anyhow::Result<Vec<Instruction>> {
+        self.function_table.clear();
+        self.global_functions.clear();
+        self.call_placeholders.clear();
+        self.class_table.clear();
         let statements = self.parser.parse(code)?;
 
         let mut instructions = vec![];
@@ -39,32 +58,172 @@ impl Compiler {
         self.compile_statements(&mut instructions, &mut slot_index, &statements)?;
         instructions.push(Instruction::Halt);
 
-        // handling functions
+        // handling classes
+        let mut class_functions = Vec::new();
         for statement in &statements {
-            if let Statement::Function(FunctionDefinition { name, parameters, body }) = statement {
+            if let Statement::Expression(Expression::Class {
+                name,
+                fields,
+                methods,
+                ..
+            }) = statement
+            {
+                if self.class_table.contains_key(name) {
+                    bail!("duplicate class '{}'", name);
+                }
                 let entry_pc = instructions.len();
-                // Record entry_pc, set up parameter slots, compile body into instructions.
-                let mut fn_slot_index: HashMap<String, usize> = parameters
-                    .iter()
-                    .enumerate()
-                    .map(|(slot, name)| (name.clone(), slot))
-                    .collect();
-                self.compile_statements(&mut instructions, &mut fn_slot_index, body).unwrap();
-                self.function_tables.insert(name.to_string(), FunctionInfo { 
-                    entry_pc: entry_pc,
-                    arity: parameters.len(),
-                    local_count: fn_slot_index.len()
+                instructions.push(Instruction::ClassInfo {
+                    name: name.clone(),
+                    private_fields: vec![],
+                    methods: HashMap::new(),
                 });
+                let mut slots = HashMap::new();
+                let mut private_fields = Vec::new();
+                let mut field_names = std::collections::HashSet::new();
+                for field in fields {
+                    let (field_name, expression, private) = match field {
+                        ClassField::PublicField(n, e) => (n, e, false),
+                        ClassField::PrivateField(n, e) => (n, e, true),
+                    };
+                    if !field_names.insert(field_name.clone()) {
+                        bail!("duplicate field '{}'", field_name);
+                    }
+                    if private {
+                        private_fields.push(field_name.clone());
+                    }
+                    instructions.push(Instruction::This);
+                    self.code_gen_expression(&mut slots, expression, &mut instructions)?;
+                    instructions.push(Instruction::SetField(field_name.clone()));
+                }
+                instructions.push(Instruction::Return);
+                let mut method_names = std::collections::HashSet::new();
+                for method in methods {
+                    let (method_name, function, private) = match method {
+                        ClassMethod::PublicMethod(n, f) => (n, f, false),
+                        ClassMethod::PrivateMethod(n, f) => (n, f, true),
+                    };
+                    if !method_names.insert(method_name.clone()) {
+                        bail!("duplicate method '{}'", method_name);
+                    }
+                    class_functions.push((
+                        name.clone(),
+                        method_name.clone(),
+                        function.clone(),
+                        private,
+                    ));
+                }
+                instructions[entry_pc] = Instruction::ClassInfo {
+                    name: name.clone(),
+                    private_fields,
+                    methods: HashMap::new(),
+                };
+                self.class_table.insert(
+                    name.clone(),
+                    ClassDefinition {
+                        initializer_addr: entry_pc,
+                        methods: HashMap::new(),
+                    },
+                );
             }
         }
-        for (name, fn_placeholder) in &self.function_placeholders {
-            let func = &self.function_tables[name];
-            for inst in &fn_placeholder.call_instructions {
-                instructions[*inst] = Instruction::Call { 
-                    target: func.entry_pc,
-                    argument_count: func.arity,
-                    local_count: func.local_count
-                };
+        let mut functions = Vec::new();
+        for statement in &statements {
+            if let Statement::Function(f) = statement {
+                functions.push((None, f.name.clone(), f.clone(), false));
+            }
+        }
+        functions.extend(
+            class_functions
+                .into_iter()
+                .map(|(class, name, f, private)| (Some(class), name, f, private)),
+        );
+
+        // handling functions
+        for (
+            class,
+            name,
+            FunctionDefinition {
+                parameters, body, ..
+            },
+            private,
+        ) in functions
+        {
+            let entry_pc = instructions.len();
+            let mut slots: HashMap<String, usize> = parameters
+                .iter()
+                .enumerate()
+                .map(|(i, n)| (n.clone(), i))
+                .collect();
+            if slots.len() != parameters.len() {
+                bail!("duplicate parameter in '{}'", name);
+            }
+            self.compile_statements(&mut instructions, &mut slots, &body)?;
+            if !matches!(body.last(), Some(Statement::Return(_))) {
+                instructions.push(Instruction::Return);
+            }
+            let id = self.function_table.len();
+            self.function_table.push(FunctionInfo {
+                entry_pc,
+                arity: parameters.len(),
+                local_count: slots.len(),
+            });
+            if let Some(class_name) = class {
+                let class = self.class_table.get_mut(&class_name).unwrap();
+                class.methods.insert(name.clone(), id);
+                if let Instruction::ClassInfo { methods, .. } =
+                    &mut instructions[class.initializer_addr]
+                {
+                    methods.insert(
+                        name,
+                        MethodInfo {
+                            target: entry_pc,
+                            arity: parameters.len(),
+                            local_count: slots.len(),
+                            private,
+                        },
+                    );
+                }
+            } else if self.class_table.contains_key(&name)
+                || self.global_functions.insert(name.clone(), id).is_some()
+            {
+                bail!("duplicate function '{}'", name);
+            }
+        }
+
+        // Resolve call placeholders (functions, class instance)
+        for (name, placeholders) in &self.call_placeholders {
+            if let Some(class) = self.class_table.get(name) {
+                for (inst, supplied) in &placeholders.call_instructions {
+                    if *supplied != 0 {
+                        bail!("class {} expects no arguments", name);
+                    }
+                    instructions[*inst] = Instruction::NewObject {
+                        target: class.initializer_addr,
+                        argument_count: 0,
+                        local_count: 0,
+                    };
+                }
+            } else {
+                let id = self
+                    .global_functions
+                    .get(name)
+                    .ok_or_else(|| anyhow::anyhow!("undefined function '{}'", name))?;
+                let func = &self.function_table[*id];
+                for (inst, supplied) in &placeholders.call_instructions {
+                    if *supplied != func.arity {
+                        bail!(
+                            "function {} expects {} arguments, got {}",
+                            name,
+                            func.arity,
+                            supplied
+                        );
+                    }
+                    instructions[*inst] = Instruction::Call {
+                        target: func.entry_pc,
+                        argument_count: func.arity,
+                        local_count: func.local_count,
+                    };
+                }
             }
         }
 
@@ -73,41 +232,61 @@ impl Compiler {
         Ok(instructions)
     }
 
-    fn compile_statements(&mut self, instructions: &mut Vec<Instruction>, slot_index: &mut HashMap<String, usize>, statements: &Vec<Statement>) -> anyhow::Result<()> {
+    fn compile_statements(
+        &mut self,
+        instructions: &mut Vec<Instruction>,
+        slot_index: &mut HashMap<String, usize>,
+        statements: &Vec<Statement>,
+    ) -> anyhow::Result<()> {
         for statement in statements {
             self.code_gen_statement(slot_index, statement, instructions)?;
         }
         Ok(())
     }
 
-    fn code_gen_statement(&mut self, slot_index: &mut HashMap<String, usize>, statement: &Statement, instructions: &mut Vec<Instruction>) -> anyhow::Result<()> {
+    fn code_gen_statement(
+        &mut self,
+        slot_index: &mut HashMap<String, usize>,
+        statement: &Statement,
+        instructions: &mut Vec<Instruction>,
+    ) -> anyhow::Result<()> {
         match statement {
             Statement::Var { name, value } => {
                 if slot_index.contains_key(name) {
-                    bail!("already declared variable with the same name in scope. {}", name);
+                    bail!(
+                        "already declared variable with the same name in scope. {}",
+                        name
+                    );
                 }
                 // generate a new slot with the variable declaration
                 let slot = slot_index.len();
                 slot_index.insert(name.clone(), slot);
                 self.code_gen_expression(slot_index, value, instructions)?;
                 instructions.push(Instruction::Store(slot));
-            },
-            Statement::Assign { target, value } => {
-                let name = if let AssignTarget::Variable(name) = target {
-                    name.to_string()
-                } else {
-                    anyhow::bail!("unsupported assign code_gen_statement target. Received AssignTarget: {:?}", target)
-                };
-
-                let slot = slot_index.get(&name).unwrap().clone();
-                self.code_gen_expression(slot_index, value, instructions)?;
-                instructions.push(Instruction::Store(slot));
+            }
+            Statement::Assign { target, value } => match target {
+                AssignTarget::Variable(name) => {
+                    let slot = *slot_index
+                        .get(name)
+                        .ok_or_else(|| anyhow::anyhow!("undefined variable '{}'", name))?;
+                    self.code_gen_expression(slot_index, value, instructions)?;
+                    instructions.push(Instruction::Store(slot));
+                }
+                AssignTarget::Member(member) => {
+                    self.code_gen_expression(slot_index, &member.object, instructions)?;
+                    self.code_gen_expression(slot_index, value, instructions)?;
+                    instructions.push(Instruction::SetField(member.property.clone()));
+                }
             },
             Statement::Print(expression) => {
                 self.code_gen_expression(slot_index, expression, instructions)?;
                 instructions.push(Instruction::Print);
-            },
-            Statement::If { condition, then_branch, else_branch } => {
+            }
+            Statement::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
                 self.code_gen_expression(slot_index, condition, instructions)?;
                 // instruction index for the jump over the then branch to be later replaced after the instructions are evaluated
                 let false_jump = instructions.len();
@@ -136,7 +315,7 @@ impl Compiler {
                     // replace the jump over the else branch
                     instructions[end_jump] = Instruction::Jump(instructions.len());
                 }
-            },
+            }
             Statement::While { condition, body } => {
                 let loop_start = instructions.len();
 
@@ -153,13 +332,13 @@ impl Compiler {
                 instructions.push(Instruction::Jump(loop_start));
                 // replace the exit jump
                 instructions[exit_jump] = Instruction::JumpIfFalse(instructions.len());
-            },
+            }
             Statement::Function(_) => {
                 // functions are compiled in an extra pass
-            },
+            }
             Statement::Expression(expr) => {
                 self.code_gen_expression(slot_index, expr, instructions)?;
-            },
+            }
             Statement::Return(expr) => {
                 if let Some(expr) = expr {
                     self.code_gen_expression(slot_index, expr, instructions)?;
@@ -167,7 +346,7 @@ impl Compiler {
                 } else {
                     instructions.push(Instruction::Return);
                 }
-            },
+            }
             Statement::FileWrite { file, value } => {
                 self.code_gen_expression(slot_index, value, instructions)?;
                 instructions.push(Instruction::Push(Value::String(file.to_string())));
@@ -177,18 +356,25 @@ impl Compiler {
         Ok(())
     }
 
-    fn code_gen_expression(self: &mut Self, slot_index: &mut HashMap<String, usize>, expr: &Expression, instructions: &mut Vec<Instruction>) -> anyhow::Result<()> {
+    fn code_gen_expression(
+        self: &mut Self,
+        slot_index: &mut HashMap<String, usize>,
+        expr: &Expression,
+        instructions: &mut Vec<Instruction>,
+    ) -> anyhow::Result<()> {
         match expr {
             Expression::Number(value) => {
                 instructions.push(Instruction::Push(Value::Integer(*value)));
-            },
+            }
             Expression::String(value) => {
                 instructions.push(Instruction::Push(Value::String(value.clone())));
-            },
+            }
             Expression::Variable(name) => {
-                let slot = slot_index.get(name).unwrap();
+                let slot = slot_index
+                    .get(name)
+                    .ok_or_else(|| anyhow::anyhow!("undefined variable '{}'", name))?;
                 instructions.push(Instruction::Load(*slot));
-            },
+            }
             Expression::Binary { op, left, right } => {
                 // Emit operands first, then the operation: this is RPN order.
                 self.code_gen_expression(slot_index, left, instructions)?;
@@ -200,43 +386,67 @@ impl Compiler {
                     BinaryOp::Multiply => Instruction::Mul,
                     BinaryOp::Divide => Instruction::Div,
                     BinaryOp::LessThan => Instruction::LessThan,
-                    BinaryOp::Equal => Instruction::Equal
+                    BinaryOp::Equal => Instruction::Equal,
                 };
 
                 instructions.push(instruction);
-            },
-            Expression::Call { callee, name, arguments } => {
-                for expr in arguments {
-                    self.code_gen_expression(slot_index, expr, instructions)?;
-                }
-                if self.function_placeholders.contains_key(name) {
-                    self.function_placeholders.get_mut(name).unwrap().call_instructions.push(instructions.len());
-                } else {
-                    self.function_placeholders.insert(name.to_string(), FunctionPlaceholder { 
-                        call_instructions: vec![instructions.len()]
+            }
+            Expression::Call {
+                callee,
+                name,
+                arguments,
+            } => {
+                if let Some(member) = callee {
+                    self.code_gen_expression(slot_index, &member.object, instructions)?;
+                    for expr in arguments {
+                        self.code_gen_expression(slot_index, expr, instructions)?;
+                    }
+                    instructions.push(Instruction::CallMethod {
+                        name: member.property.clone(),
+                        argument_count: arguments.len(),
                     });
+                } else {
+                    for expr in arguments {
+                        self.code_gen_expression(slot_index, expr, instructions)?;
+                    }
+                    self.call_placeholders
+                        .entry(name.clone())
+                        .or_insert_with(|| Placeholder {
+                            call_instructions: vec![],
+                        })
+                        .call_instructions
+                        .push((instructions.len(), arguments.len()));
+                    instructions.push(Instruction::Jump(usize::MAX));
                 }
-                
-                instructions.push(Instruction::Jump(usize::MAX));
-            },
+            }
             Expression::Read => {
                 instructions.push(Instruction::Read);
             }
             Expression::FileRead(file) => {
                 instructions.push(Instruction::Push(Value::String(file.to_string())));
                 instructions.push(Instruction::FileRead);
-            },
+            }
             Expression::FileDelete(file) => {
                 instructions.push(Instruction::Push(Value::String(file.to_string())));
                 instructions.push(Instruction::FileDelete);
-            },
+            }
             Expression::FileExists(file) => {
                 instructions.push(Instruction::Push(Value::String(file.to_string())));
                 instructions.push(Instruction::FileExists);
-            },
-            Expression::Class { name, inherit_from, fields, methods } => todo!(),
-            Expression::This => todo!(),
-            Expression::Member(MemberValue { object, property }) => todo!()
+            }
+            Expression::Class {
+                name: _,
+                inherit_from: _,
+                fields: _,
+                methods: _,
+            } => {
+                // class definitions are compiled in an extra pass
+            }
+            Expression::This => instructions.push(Instruction::This),
+            Expression::Member(MemberValue { object, property }) => {
+                self.code_gen_expression(slot_index, object, instructions)?;
+                instructions.push(Instruction::GetField(property.to_string()));
+            }
         }
         Ok(())
     }

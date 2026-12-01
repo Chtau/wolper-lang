@@ -1,0 +1,26 @@
+class Point {
+    priv x = 1;
+
+    fn change(n) {
+        this.x = this.x + n;
+        return this.get();
+    }
+
+    fn get() {
+        return this.x;
+    }
+}
+
+class Other {
+    fn get() { return 99; }
+}
+
+fn get() { return 7; }
+
+var p = Point();
+var alias = p;
+var result = alias.change(4);
+var same = p.get();
+var other = Other();
+var distinct = other.get();
+var global = get();
