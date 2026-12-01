@@ -5,7 +5,7 @@ use anyhow::{Ok, bail};
 use crate::{
     parser::{
         BinaryOp, Expression, Parser, Statement,
-        parser::{AssignTarget, ClassField, ClassMethod, FunctionDefinition, MemberValue},
+        models::{AssignTarget, ClassField, ClassMethod, FunctionDefinition, MemberValue},
     },
     vm::{Environment, Instruction, Value, instructions::MethodInfo},
 };
@@ -227,7 +227,9 @@ impl Compiler {
             }
         }
 
-        println!("Compile result: {:#?}", instructions);
+        if self.env.compiler_trace {
+            println!("Compile result: {:#?}", instructions);
+        }
 
         Ok(instructions)
     }

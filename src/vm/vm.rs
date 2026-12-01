@@ -16,7 +16,19 @@ use crate::{
 };
 
 #[derive(Debug, Clone)]
-pub(crate) struct Environment {}
+pub(crate) struct Environment {
+    pub compiler_trace: bool,
+    pub vm_trace: bool,
+}
+
+impl Environment {
+    pub fn default() -> Self {
+        Self {
+            compiler_trace: false,
+            vm_trace: false,
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 struct CallFrame {
@@ -39,9 +51,9 @@ pub(crate) struct VM {
 }
 
 impl VM {
-    pub(crate) fn new() -> VM {
+    pub(crate) fn new(env: Environment) -> VM {
         VM {
-            env: { Environment {} },
+            env,
             runtime: {
                 Runtime {
                     pc: 0,
@@ -53,8 +65,10 @@ impl VM {
     }
 
     pub(crate) fn run(&mut self, code: String) -> anyhow::Result<()> {
-        println!("Run vam from env: {:?}", self.env);
-        println!("VM received code => \n{}", code);
+        if self.env.vm_trace {
+            println!("Run vm from env: {:?}", self.env);
+            println!("VM received code => \n{}", code);
+        }
         let mut compiler = Compiler::new(&self.env);
         let code_instructions = compiler.compile(&code)?;
 
@@ -82,7 +96,9 @@ impl VM {
             let instruction = &code_instructions[self.runtime.pc];
             self.runtime.pc += 1;
 
-            println!("Instruction: {}", instruction);
+            if self.env.vm_trace {
+                println!("Instruction: {}", instruction);
+            }
             match instruction {
                 Instruction::Halt => {
                     println!("Exit code from instruction");
@@ -123,7 +139,9 @@ impl VM {
                         None
                     };
                     if let Some(value) = value {
-                        instruction_additional_line(format!("Value: {}", &value.to_dev()));
+                        if self.env.vm_trace {
+                            instruction_additional_line(format!("Value: {}", &value.to_dev()));
+                        }
                         self.runtime.stack.push(value);
                     } else {
                         println!(
@@ -136,15 +154,19 @@ impl VM {
                 }
                 Instruction::Pop => {
                     let value = self.runtime.stack.pop().unwrap();
-                    instruction_additional_line(format!(
-                        "Removed value from stack: {}",
-                        &value.to_dev()
-                    ));
+                    if self.env.vm_trace {
+                        instruction_additional_line(format!(
+                            "Removed value from stack: {}",
+                            &value.to_dev()
+                        ));
+                    }
                 }
                 Instruction::Load(slot) => {
                     let value_opt = self.runtime.frames.last().unwrap().locals.get(*slot);
                     if let Some(Some(value)) = value_opt {
-                        instruction_additional_line(format!("Value: {}", value.to_dev()));
+                        if self.env.vm_trace {
+                            instruction_additional_line(format!("Value: {}", value.to_dev()));
+                        }
                         self.runtime.stack.push(value.clone());
                     } else {
                         println!(
@@ -173,7 +195,9 @@ impl VM {
                     let values = self.get_integer_stack_values();
                     if let Some((a, b)) = values {
                         let value = Value::Integer(a.wrapping_sub(b));
-                        instruction_additional_line(format!("Value: {}", &value.to_dev()));
+                        if self.env.vm_trace {
+                            instruction_additional_line(format!("Value: {}", &value.to_dev()));
+                        }
                         self.runtime.stack.push(value);
                     } else {
                         continue;
@@ -183,7 +207,9 @@ impl VM {
                     let values = self.get_integer_stack_values();
                     if let Some((a, b)) = values {
                         let value = Value::Integer(a.wrapping_mul(b));
-                        instruction_additional_line(format!("Value: {}", &value.to_dev()));
+                        if self.env.vm_trace {
+                            instruction_additional_line(format!("Value: {}", &value.to_dev()));
+                        }
                         self.runtime.stack.push(value);
                     } else {
                         continue;
@@ -193,7 +219,9 @@ impl VM {
                     let values = self.get_integer_stack_values();
                     if let Some((a, b)) = values {
                         let value = Value::Integer(a.wrapping_div(b));
-                        instruction_additional_line(format!("Value: {}", &value.to_dev()));
+                        if self.env.vm_trace {
+                            instruction_additional_line(format!("Value: {}", &value.to_dev()));
+                        }
                         self.runtime.stack.push(value);
                     } else {
                         continue;
@@ -203,7 +231,9 @@ impl VM {
                     let values = self.get_integer_stack_values();
                     if let Some((a, b)) = values {
                         let value = Value::Boolean(a == b);
-                        instruction_additional_line(format!("Value: {}", &value.to_dev()));
+                        if self.env.vm_trace {
+                            instruction_additional_line(format!("Value: {}", &value.to_dev()));
+                        }
                         self.runtime.stack.push(value);
                     } else {
                         continue;
@@ -213,7 +243,9 @@ impl VM {
                     let values = self.get_integer_stack_values();
                     if let Some((a, b)) = values {
                         let value = Value::Boolean(a < b);
-                        instruction_additional_line(format!("Value: {}", &value.to_dev()));
+                        if self.env.vm_trace {
+                            instruction_additional_line(format!("Value: {}", &value.to_dev()));
+                        }
                         self.runtime.stack.push(value);
                     } else {
                         continue;
@@ -225,7 +257,9 @@ impl VM {
                 Instruction::JumpIfFalse(pc) => {
                     let v = self.runtime.stack.pop();
                     if let Some(Value::Boolean(b)) = v {
-                        instruction_additional_line(format!("Value: {}", &b));
+                        if self.env.vm_trace {
+                            instruction_additional_line(format!("Value: {}", &b));
+                        }
                         if !b {
                             if pc >= &code_instructions.len() {
                                 println!(

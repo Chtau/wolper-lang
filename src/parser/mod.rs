@@ -1,5 +1,8 @@
+pub(crate) mod models;
 pub(crate) mod parser;
-pub(crate) use parser::{BinaryOp, Expression, Parser, Statement};
+mod token;
+pub(crate) use models::{BinaryOp, Expression, Statement};
+pub(crate) use parser::Parser;
 
 #[cfg(test)]
 mod tests;

@@ -1,12 +1,12 @@
 #[cfg(test)]
 mod tests {
-    use crate::vm::{VM, Value};
+    use crate::vm::{Environment, VM, Value};
 
     #[test]
     fn script_increment() -> anyhow::Result<()> {
         let path = std::fs::canonicalize("./test_scripts/increment.wo")?;
         let code = std::fs::read_to_string(path)?;
-        let mut vm = VM::new();
+        let mut vm = VM::new(Environment::default());
         vm.run(code)?;
 
         Ok(())
@@ -14,7 +14,7 @@ mod tests {
     #[test]
     fn script_classes() -> anyhow::Result<()> {
         let code = std::fs::read_to_string("./test_scripts/classes.wo")?;
-        let mut vm = VM::new();
+        let mut vm = VM::new(Environment::default());
         vm.run(code)?;
 
         assert_eq!(vm.local_value(2), Some(&Value::Integer(5)));
@@ -26,7 +26,7 @@ mod tests {
 
     #[test]
     fn class_errors() {
-        let mut vm = VM::new();
+        let mut vm = VM::new(Environment::default());
         let err = vm
             .run("class A { priv x = 1; } var a = A(); var x = a.x;".into())
             .unwrap_err();

@@ -1,12 +1,13 @@
-use clap::Parser;
+use crate::vm::Environment;
 use crate::vm::VM;
+use clap::Parser;
 
 #[cfg(test)]
 mod tests;
 
-mod vm;
 mod compiler;
 mod parser;
+mod vm;
 
 #[derive(Parser)]
 #[command(about = "Wolper(dinger) Programming language CLI.")]
@@ -17,12 +18,23 @@ struct Args {
     /// Repository path (shorthand for --target-path).
     #[arg(value_name = "CODE_ENTRY_POINT", index = 1)]
     code_entry_point_positional: Option<String>,
+    /// Activate compiler trace output.
+    #[arg(long)]
+    compiler_trace: Option<bool>,
+    /// Activate vm trace output.
+    #[arg(long)]
+    vm_trace: Option<bool>,
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
 
-    let code_entry_point = args.code_entry_point.or(args.code_entry_point_positional).unwrap();
+    let compiler_trace = args.compiler_trace.or(Some(false)).unwrap();
+    let vm_trace = args.vm_trace.or(Some(false)).unwrap();
+    let code_entry_point = args
+        .code_entry_point
+        .or(args.code_entry_point_positional)
+        .unwrap();
     let code = if code_entry_point.ends_with(".wo") {
         let path = std::fs::canonicalize(code_entry_point)?;
         std::fs::read_to_string(path)?
@@ -30,7 +42,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         code_entry_point
     };
 
-    let mut vm = VM::new();
+    let mut vm = VM::new(Environment {
+        compiler_trace,
+        vm_trace,
+    });
     vm.run(code)?;
     Ok(())
 }

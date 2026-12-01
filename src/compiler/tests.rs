@@ -7,7 +7,7 @@ mod tests {
 
     #[test]
     fn simple_addition() {
-        let mut compiler = Compiler::new(&Environment {});
+        let mut compiler = Compiler::new(&Environment::default());
         let instructions = compiler.compile("1 + 2").unwrap();
 
         println!("{:#?}", instructions);
@@ -24,7 +24,7 @@ mod tests {
 
     #[test]
     fn string() {
-        let mut compiler = Compiler::new(&Environment {});
+        let mut compiler = Compiler::new(&Environment::default());
         let instructions = compiler.compile("\"test\"").unwrap();
 
         println!("{:#?}", instructions);
@@ -39,7 +39,7 @@ mod tests {
 
     #[test]
     fn string_concat() {
-        let mut compiler = Compiler::new(&Environment {});
+        let mut compiler = Compiler::new(&Environment::default());
         let instructions = compiler.compile("\"test\" + 1").unwrap();
 
         println!("{:#?}", instructions);
@@ -56,7 +56,7 @@ mod tests {
 
     #[test]
     fn print() {
-        let mut compiler = Compiler::new(&Environment {});
+        let mut compiler = Compiler::new(&Environment::default());
         let instructions = compiler.compile("print(1);").unwrap();
 
         println!("{:#?}", instructions);
@@ -72,7 +72,7 @@ mod tests {
 
     #[test]
     fn variable_declaration() {
-        let mut compiler = Compiler::new(&Environment {});
+        let mut compiler = Compiler::new(&Environment::default());
         let instructions = compiler.compile("var x = 1;").unwrap();
 
         println!("{:#?}", instructions);
@@ -88,7 +88,7 @@ mod tests {
 
     #[test]
     fn variable_print() {
-        let mut compiler = Compiler::new(&Environment {});
+        let mut compiler = Compiler::new(&Environment::default());
         let instructions = compiler.compile("var x = 1;\nprint(x);").unwrap();
 
         println!("{:#?}", instructions);
@@ -106,7 +106,7 @@ mod tests {
 
     #[test]
     fn variable_assign() {
-        let mut compiler = Compiler::new(&Environment {});
+        let mut compiler = Compiler::new(&Environment::default());
         let instructions = compiler.compile("var x = 1;\nx = 2;").unwrap();
 
         println!("{:#?}", instructions);
@@ -124,7 +124,7 @@ mod tests {
 
     #[test]
     fn read_variable() {
-        let mut compiler = Compiler::new(&Environment {});
+        let mut compiler = Compiler::new(&Environment::default());
         let instructions = compiler.compile("var x = 1;\nx = read();").unwrap();
 
         println!("{:#?}", instructions);
@@ -142,7 +142,7 @@ mod tests {
 
     #[test]
     fn if_else_condition() {
-        let mut compiler = Compiler::new(&Environment {});
+        let mut compiler = Compiler::new(&Environment::default());
         let instructions = compiler
             .compile("if 1 < 10 { print(10); } else { print(0); }")
             .unwrap();
@@ -167,7 +167,7 @@ mod tests {
 
     #[test]
     fn if_condition() {
-        let mut compiler = Compiler::new(&Environment {});
+        let mut compiler = Compiler::new(&Environment::default());
         let instructions = compiler.compile("if 1 < 10 { print(10); }").unwrap();
 
         println!("{:#?}", instructions);
@@ -187,7 +187,7 @@ mod tests {
 
     #[test]
     fn while_condition() {
-        let mut compiler = Compiler::new(&Environment {});
+        let mut compiler = Compiler::new(&Environment::default());
         let instructions = compiler
             .compile("var x = 0;\nwhile x < 10 { print(x); x = x + 1; }")
             .unwrap();
@@ -216,7 +216,7 @@ mod tests {
 
     #[test]
     fn function_with_argument() {
-        let mut compiler = Compiler::new(&Environment {});
+        let mut compiler = Compiler::new(&Environment::default());
         let instructions = compiler
             .compile("fn test(a) { print(a);return; } test(1);")
             .unwrap();
@@ -241,7 +241,7 @@ mod tests {
 
     #[test]
     fn function_return_assign() {
-        let mut compiler = Compiler::new(&Environment {});
+        let mut compiler = Compiler::new(&Environment::default());
         let instructions = compiler
             .compile("var x = 1;fn test(a) { return a + 1; } x = test(1);")
             .unwrap();
@@ -270,7 +270,7 @@ mod tests {
 
     #[test]
     fn read_file() {
-        let mut compiler = Compiler::new(&Environment {});
+        let mut compiler = Compiler::new(&Environment::default());
         let instructions = compiler
             .compile("var text = read_file(\"input.txt\");print(text);")
             .unwrap();
@@ -291,7 +291,7 @@ mod tests {
 
     #[test]
     fn write_file() {
-        let mut compiler = Compiler::new(&Environment {});
+        let mut compiler = Compiler::new(&Environment::default());
         let instructions = compiler
             .compile("write_file(\"output.txt\", \"abc\");")
             .unwrap();
@@ -310,7 +310,7 @@ mod tests {
 
     #[test]
     fn delete_file() {
-        let mut compiler = Compiler::new(&Environment {});
+        let mut compiler = Compiler::new(&Environment::default());
         let instructions = compiler
             .compile("var deleted = delete_file(\"input.txt\");print(deleted);")
             .unwrap();
@@ -331,7 +331,7 @@ mod tests {
 
     #[test]
     fn exists_file() {
-        let mut compiler = Compiler::new(&Environment {});
+        let mut compiler = Compiler::new(&Environment::default());
         let instructions = compiler
             .compile("var exists = exists_file(\"input.txt\");print(exists);")
             .unwrap();
@@ -352,7 +352,7 @@ mod tests {
 
     #[test]
     fn class_definition() {
-        let mut compiler = Compiler::new(&Environment {});
+        let mut compiler = Compiler::new(&Environment::default());
         let state = compiler
             .compile(
                 r"
@@ -383,7 +383,7 @@ print('Test');
 
     #[test]
     fn class_instance() {
-        let mut compiler = Compiler::new(&Environment {});
+        let mut compiler = Compiler::new(&Environment::default());
         let state = compiler
             .compile(
                 r"
