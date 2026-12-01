@@ -77,6 +77,7 @@ pub(crate) enum Instruction {
     Read,
     Print,
     Throw,
+    Assert,
     Return,
     ReturnValue,
     Call {
@@ -128,6 +129,7 @@ impl Display for Instruction {
             Instruction::Read => "READ_STRING",
             Instruction::Print => "PRINT",
             Instruction::Throw => "THROW",
+            Instruction::Assert => "ASSERT",
             Instruction::Return => "RETURN",
             Instruction::ReturnValue => "RETURN_VALUE",
             Instruction::Call {

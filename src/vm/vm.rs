@@ -66,17 +66,14 @@ impl VM {
         }
     }
 
-    pub(crate) fn run(&mut self, code: String) -> anyhow::Result<()> {
+    pub(crate) fn run(&mut self, code: String, file: String) -> anyhow::Result<()> {
         if self.env.vm_trace {
             println!("Run vm from env: {:?}", self.env);
-            println!("VM received code => \n{}", code);
+            println!("VM received code => \nFile: {file}\n{}", code);
         }
         let mut compiler = Compiler::new(&self.env);
-        let code_instructions = compiler.compile(&code)?;
-
-        fn instruction_additional_line(msg: String) {
-            println!("             {}", msg);
-        }
+        let code_instructions = compiler.compile(&code, &file)?;
+        let source_map = compiler.get_source_map();
 
         self.runtime = Runtime {
             pc: 0,
@@ -90,6 +87,15 @@ impl VM {
             receiver: None,
             initializing: false,
         });
+
+        self.execute(&code_instructions)
+            .map_err(|error| anyhow::anyhow!("{error:#}{}", self.format_call_stack(source_map)))
+    }
+
+    fn execute(&mut self, code_instructions: &[Instruction]) -> anyhow::Result<()> {
+        fn instruction_additional_line(msg: String) {
+            println!("             {}", msg);
+        }
 
         loop {
             if self.runtime.pc >= code_instructions.len() {
@@ -323,11 +329,16 @@ impl VM {
                         );
                     }
                 }
+                Instruction::Assert => match self.runtime.stack.pop() {
+                    Some(Value::Boolean(true)) => {}
+                    Some(Value::Boolean(false)) => anyhow::bail!("assertion failed"),
+                    Some(_) => anyhow::bail!("assert expects a boolean"),
+                    None => anyhow::bail!("assert is missing its condition"),
+                },
                 Instruction::Throw => {
                     let v = self.runtime.stack.pop();
                     if let Some(output) = v {
-                        let trace = self.format_call_stack();
-                        anyhow::bail!("{}{trace}", output)
+                        anyhow::bail!("{}", output)
                     } else {
                         anyhow::bail!("throw is missing its message")
                     }
@@ -349,16 +360,16 @@ impl VM {
                     }
                 }
                 Instruction::ReturnValue => {
-                    let frame = self
-                        .runtime
-                        .frames
-                        .pop()
-                        .ok_or_else(|| anyhow::anyhow!("return outside a function"))?;
                     let value = self
                         .runtime
                         .stack
                         .pop()
                         .ok_or_else(|| anyhow::anyhow!("return value missing from stack"))?;
+                    let frame = self
+                        .runtime
+                        .frames
+                        .pop()
+                        .ok_or_else(|| anyhow::anyhow!("return outside a function"))?;
 
                     if frame.return_pc == usize::MAX {
                         break;
@@ -619,11 +630,6 @@ impl VM {
         Ok(())
     }
 
-    #[cfg(test)]
-    pub(crate) fn local_value(&self, slot: usize) -> Option<&Value> {
-        self.runtime.frames.first()?.locals.get(slot)?.as_ref()
-    }
-
     fn get_integer_stack_values(&mut self) -> Option<(i64, i64)> {
         let b = self.runtime.stack.pop();
         let a = self.runtime.stack.pop();
@@ -677,15 +683,19 @@ impl VM {
         Ok(std::fs::canonicalize(parent)?.join(file_name))
     }
 
-    fn format_call_stack(&self) -> String {
+    fn format_call_stack(&self, source_map: &crate::compiler::source_map::SourceMap) -> String {
         let mut trace = String::new();
         let failing_pc = self.runtime.pc.saturating_sub(1);
-        trace.push_str(&format!("\n\nCall stack:\n  at instruction {failing_pc}"));
+        let describe = |pc| match source_map.location(pc) {
+            Some((file, line, column)) => format!("{file}:{line}:{column}"),
+            None => format!("instruction {pc}"),
+        };
+        trace.push_str(&format!("\n\nCall stack:\n  at {}", describe(failing_pc)));
 
         for frame in self.runtime.frames.iter().rev() {
             if frame.return_pc != usize::MAX {
                 let call_site = frame.return_pc.saturating_sub(1);
-                trace.push_str(&format!("\n  called from instruction {call_site}"));
+                trace.push_str(&format!("\n  called from {}", describe(call_site)));
             }
         }
 

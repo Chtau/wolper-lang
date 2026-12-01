@@ -1,721 +1,413 @@
 #[cfg(test)]
 mod tests {
-    use crate::parser::{
-        BinaryOp, Expression, Parser, Statement,
-        models::{
-            AssignTarget,
-            ClassField::{PrivateField, PublicField},
-            ClassMethod::PublicMethod,
-            FunctionDefinition, MemberValue,
+    use crate::{
+        compiler::source_map::SourceSpan,
+        parser::{
+            BinaryOp, ExpressionKind as E, Parser, StatementKind as S,
+            models::{AssignTarget, ClassField, ClassMethod},
         },
     };
 
     #[test]
-    fn simple_addition() {
-        let mut parser = Parser::new();
-        let state = parser.parse("1 + 2").unwrap();
-
-        println!("{:#?}", state);
-        assert_eq!(
-            state,
-            vec![Statement::Expression(Expression::Binary {
-                op: BinaryOp::Add,
-                left: Box::new(Expression::Number(1)),
-                right: Box::new(Expression::Number(2))
-            })]
-        );
-    }
-
-    #[test]
-    fn multiplication_has_precedence_over_addition() {
-        let mut parser = Parser::new();
-        let state = parser.parse("1 + 2 * 3").unwrap();
-
-        println!("{:#?}", state);
-        assert_eq!(
-            state,
-            vec![Statement::Expression(Expression::Binary {
-                op: BinaryOp::Add,
-                left: Box::new(Expression::Number(1)),
-                right: Box::new(Expression::Binary {
-                    op: BinaryOp::Multiply,
-                    left: Box::new(Expression::Number(2)),
-                    right: Box::new(Expression::Number(3))
-                })
-            })]
-        );
-    }
-
-    #[test]
-    fn parentheses_override_precedence() {
-        let mut parser = Parser::new();
-        let state = parser.parse("(1 + 2) * 3").unwrap();
-
-        assert_eq!(
-            state,
-            vec![Statement::Expression(Expression::Binary {
+    fn binary_precedence_and_associativity() {
+        let statements = Parser::new()
+            .parse("1 + 2 * 3; 8 - 3 - 1; 1 == 2 < 3;")
+            .unwrap();
+        let S::Expression(add) = &statements[0].kind else {
+            panic!("expected expression")
+        };
+        let E::Binary {
+            op: BinaryOp::Add,
+            left,
+            right,
+        } = &add.kind
+        else {
+            panic!("expected addition")
+        };
+        assert!(matches!(left.kind, E::Number(1)));
+        assert!(matches!(
+            right.kind,
+            E::Binary {
                 op: BinaryOp::Multiply,
-                left: Box::new(Expression::Binary {
-                    op: BinaryOp::Add,
-                    left: Box::new(Expression::Number(1)),
-                    right: Box::new(Expression::Number(2)),
-                }),
-                right: Box::new(Expression::Number(3)),
-            })]
-        );
-    }
-
-    #[test]
-    fn subtraction_is_left_associative() {
-        let mut parser = Parser::new();
-        let state = parser.parse("8 - 3 - 1").unwrap();
-
-        assert_eq!(
-            state,
-            vec![Statement::Expression(Expression::Binary {
+                ..
+            }
+        ));
+        let S::Expression(sub) = &statements[1].kind else {
+            panic!("expected expression")
+        };
+        let E::Binary {
+            op: BinaryOp::Subtract,
+            left,
+            right,
+        } = &sub.kind
+        else {
+            panic!("expected subtraction")
+        };
+        assert!(matches!(
+            left.kind,
+            E::Binary {
                 op: BinaryOp::Subtract,
-                left: Box::new(Expression::Binary {
-                    op: BinaryOp::Subtract,
-                    left: Box::new(Expression::Number(8)),
-                    right: Box::new(Expression::Number(3)),
-                }),
-                right: Box::new(Expression::Number(1)),
-            })]
-        );
+                ..
+            }
+        ));
+        assert!(matches!(right.kind, E::Number(1)));
+        let S::Expression(equal) = &statements[2].kind else {
+            panic!("expected expression")
+        };
+        let E::Binary {
+            op: BinaryOp::Equal,
+            right,
+            ..
+        } = &equal.kind
+        else {
+            panic!("expected equality")
+        };
+        assert!(matches!(
+            right.kind,
+            E::Binary {
+                op: BinaryOp::LessThan,
+                ..
+            }
+        ));
     }
 
     #[test]
-    fn less_than_has_precedence_over_equality() {
-        let mut parser = Parser::new();
-        let state = parser.parse("1 == 2 < 3").unwrap();
-
-        assert_eq!(
-            state,
-            vec![Statement::Expression(Expression::Binary {
-                op: BinaryOp::Equal,
-                left: Box::new(Expression::Number(1)),
-                right: Box::new(Expression::Binary {
-                    op: BinaryOp::LessThan,
-                    left: Box::new(Expression::Number(2)),
-                    right: Box::new(Expression::Number(3)),
-                }),
-            })]
-        );
-    }
-
-    #[test]
-    fn variable_declaration() {
-        let mut parser = Parser::new();
-        let state = parser.parse("var test = 1;").unwrap();
-
-        println!("{:#?}", state);
-        assert_eq!(
-            state,
-            vec![Statement::Var {
-                name: "test".to_string(),
-                value: Expression::Number(1)
-            }]
-        );
-    }
-
-    #[test]
-    fn variable_print() {
-        let mut parser = Parser::new();
-        let state = parser.parse("var x = 1 + 2 * 3;\nprint(x);").unwrap();
-
-        println!("{:#?}", state);
-        assert_eq!(
-            state,
-            vec![
-                Statement::Var {
-                    name: "x".to_string(),
-                    value: Expression::Binary {
-                        op: BinaryOp::Add,
-                        left: Box::new(Expression::Number(1)),
-                        right: Box::new(Expression::Binary {
-                            op: BinaryOp::Multiply,
-                            left: Box::new(Expression::Number(2)),
-                            right: Box::new(Expression::Number(3))
-                        })
-                    }
-                },
-                Statement::Print(Expression::Variable("x".to_string()))
-            ]
-        );
-    }
-
-    #[test]
-    fn assign_variable() {
-        let mut parser = Parser::new();
-        let state = parser.parse("test = 1;").unwrap();
-
-        println!("{:#?}", state);
-        assert_eq!(
-            state,
-            vec![Statement::Assign {
-                target: AssignTarget::Variable("test".to_string()),
-                value: Expression::Number(1)
-            }]
-        );
-    }
-
-    #[test]
-    fn read_input() {
-        let mut parser = Parser::new();
-        let state = parser.parse("var x = read();").unwrap();
-
-        println!("{:#?}", state);
-        assert_eq!(
-            state,
-            vec![Statement::Var {
-                name: "x".to_string(),
-                value: Expression::Read
-            }]
-        );
-    }
-
-    #[test]
-    fn if_else_statement() {
-        let mut parser = Parser::new();
-        let state = parser
-            .parse("if 1 == 1 {\nprint(1);\n} else {\nprint(2);\n}")
-            .unwrap();
-
-        println!("{:#?}", state);
-        assert_eq!(
-            state,
-            vec![Statement::If {
-                condition: Expression::Binary {
-                    op: BinaryOp::Equal,
-                    left: Box::new(Expression::Number(1)),
-                    right: Box::new(Expression::Number(1))
-                },
-                then_branch: vec![Statement::Print(Expression::Number(1))],
-                else_branch: vec![Statement::Print(Expression::Number(2))]
-            }]
-        );
-    }
-
-    #[test]
-    fn if_statement() {
-        let mut parser = Parser::new();
-        let state = parser.parse("if 1 == 1 {\nprint(1);\n}").unwrap();
-
-        println!("{:#?}", state);
-        assert_eq!(
-            state,
-            vec![Statement::If {
-                condition: Expression::Binary {
-                    op: BinaryOp::Equal,
-                    left: Box::new(Expression::Number(1)),
-                    right: Box::new(Expression::Number(1))
-                },
-                then_branch: vec![Statement::Print(Expression::Number(1))],
-                else_branch: vec![]
-            }]
-        );
-    }
-
-    #[test]
-    fn while_statement() {
-        let mut parser = Parser::new();
-        let state = parser.parse("while 1 == 1 {\nprint(1);\n}").unwrap();
-
-        println!("{:#?}", state);
-        assert_eq!(
-            state,
-            vec![Statement::While {
-                condition: Expression::Binary {
-                    op: BinaryOp::Equal,
-                    left: Box::new(Expression::Number(1)),
-                    right: Box::new(Expression::Number(1))
-                },
-                body: vec![Statement::Print(Expression::Number(1))]
-            }]
-        );
-    }
-
-    #[test]
-    fn string_definition() {
-        let mut parser = Parser::new();
-        let state = parser.parse("\"test\"").unwrap();
-
-        println!("{:#?}", state);
-        assert_eq!(
-            state,
-            vec![Statement::Expression(Expression::String(
-                "test".to_string()
-            ))]
-        );
-    }
-
-    #[test]
-    fn string_single_quote_definition() {
-        let mut parser = Parser::new();
-        let state = parser.parse("'test'").unwrap();
-
-        println!("{:#?}", state);
-        assert_eq!(
-            state,
-            vec![Statement::Expression(Expression::String(
-                "test".to_string()
-            ))]
-        );
-    }
-
-    #[test]
-    fn variable_string() {
-        let mut parser = Parser::new();
-        let state = parser.parse("var x = \"test\";print(x);").unwrap();
-
-        println!("{:#?}", state);
-        assert_eq!(
-            state,
-            vec![
-                Statement::Var {
-                    name: "x".to_string(),
-                    value: Expression::String("test".to_string())
-                },
-                Statement::Print(Expression::Variable("x".to_string()))
-            ]
-        );
-    }
-
-    #[test]
-    fn string_number_addition() {
-        let mut parser = Parser::new();
-        let state = parser.parse("\"test\" + 1").unwrap();
-
-        println!("{:#?}", state);
-        assert_eq!(
-            state,
-            vec![Statement::Expression(Expression::Binary {
+    fn parenthesized_expression_changes_precedence() {
+        let statements = Parser::new().parse("(1 + 2) * 3").unwrap();
+        let S::Expression(expr) = &statements[0].kind else {
+            panic!("expected expression")
+        };
+        let E::Binary {
+            op: BinaryOp::Multiply,
+            left,
+            right,
+        } = &expr.kind
+        else {
+            panic!("expected multiplication")
+        };
+        assert!(matches!(
+            left.kind,
+            E::Binary {
                 op: BinaryOp::Add,
-                left: Box::new(Expression::String("test".to_string())),
-                right: Box::new(Expression::Number(1))
-            })]
+                ..
+            }
+        ));
+        assert!(matches!(right.kind, E::Number(3)));
+    }
+
+    #[test]
+    fn variables_assignments_print_and_input() {
+        let statements = Parser::new()
+            .parse("var x = read(); x = 1; print(x);")
+            .unwrap();
+        assert!(
+            matches!(&statements[0].kind, S::Var { name, value } if name == "x" && matches!(value.kind, E::Read))
+        );
+        assert!(
+            matches!(&statements[1].kind, S::Assign { target: AssignTarget::Variable(name), value } if name == "x" && matches!(value.kind, E::Number(1)))
+        );
+        assert!(
+            matches!(&statements[2].kind, S::Print(value) if matches!(&value.kind, E::Variable(name) if name == "x"))
         );
     }
 
     #[test]
-    fn function_with_argument() {
-        let mut parser = Parser::new();
-        let state = parser
-            .parse("fn test(a) { print(a);return; } test(1);")
+    fn branches_and_loops() {
+        let statements = Parser::new()
+            .parse("if 1 == 1 { print(1); } else { print(2); } while 1 < 2 { print(3); }")
             .unwrap();
-
-        println!("{:#?}", state);
-        assert_eq!(
-            state,
-            vec![
-                Statement::Function(FunctionDefinition {
-                    name: "test".to_string(),
-                    parameters: vec!["a".to_string()],
-                    body: vec![
-                        Statement::Print(Expression::Variable("a".to_string())),
-                        Statement::Return(None)
-                    ]
-                }),
-                Statement::Expression(Expression::Call {
-                    callee: None,
-                    name: "test".to_string(),
-                    arguments: vec![Expression::Number(1)]
-                })
-            ]
+        let S::If {
+            condition,
+            then_branch,
+            else_branch,
+        } = &statements[0].kind
+        else {
+            panic!("expected if")
+        };
+        assert!(matches!(
+            condition.kind,
+            E::Binary {
+                op: BinaryOp::Equal,
+                ..
+            }
+        ));
+        assert!(matches!(then_branch[0].kind, S::Print(_)));
+        assert!(matches!(else_branch[0].kind, S::Print(_)));
+        assert!(
+            matches!(&statements[1].kind, S::While { condition, body } if matches!(condition.kind, E::Binary { op: BinaryOp::LessThan, .. }) && matches!(body[0].kind, S::Print(_)))
         );
     }
 
     #[test]
-    fn function_assign() {
-        let mut parser = Parser::new();
-        let state = parser
-            .parse("var x = 1;fn test(a) { return a + 1; } x = test(1);")
+    fn functions_and_calls() {
+        let statements = Parser::new()
+            .parse("fn test(a) { return a + 1; } var x = test(1);")
             .unwrap();
+        let S::Function(f) = &statements[0].kind else {
+            panic!("expected function")
+        };
+        assert_eq!(f.name, "test");
+        assert_eq!(f.parameters, ["a"]);
+        assert!(
+            matches!(&f.body[0].kind, S::Return(Some(e)) if matches!(e.kind, E::Binary { op: BinaryOp::Add, .. }))
+        );
+        assert!(
+            matches!(&statements[1].kind, S::Var { value, .. } if matches!(&value.kind, E::Call { name, arguments, .. } if name == "test" && matches!(arguments[0].kind, E::Number(1))))
+        );
+    }
 
-        println!("{:#?}", state);
-        assert_eq!(
-            state,
-            vec![
-                Statement::Var {
-                    name: "x".to_string(),
-                    value: Expression::Number(1)
+    #[test]
+    fn file_operations_and_strings() {
+        let statements = Parser::new().parse("var x = read_file('in'); write_file(\"out\", \"abc\"); var d = delete_file('in'); var e = exists_file('in');").unwrap();
+        assert!(
+            matches!(&statements[0].kind, S::Var { value, .. } if matches!(&value.kind, E::FileRead(path) if path == "in"))
+        );
+        assert!(
+            matches!(&statements[1].kind, S::FileWrite { file, value } if file == "out" && matches!(&value.kind, E::String(s) if s == "abc"))
+        );
+        assert!(
+            matches!(&statements[2].kind, S::Var { value, .. } if matches!(&value.kind, E::FileDelete(path) if path == "in"))
+        );
+        assert!(
+            matches!(&statements[3].kind, S::Var { value, .. } if matches!(&value.kind, E::FileExists(path) if path == "in"))
+        );
+    }
+
+    #[test]
+    fn classes_fields_methods_and_member_access() {
+        let source = "class Point { priv x = 1; y = 2; fn get() { this.y = this.y + 1; return this.y; } } var p = Point(); var x = p.y; print(p.get()); p.y = 3;";
+        let statements = Parser::new().parse(source).unwrap();
+        let S::Expression(class) = &statements[0].kind else {
+            panic!("expected class")
+        };
+        let E::Class {
+            name,
+            fields,
+            methods,
+            ..
+        } = &class.kind
+        else {
+            panic!("expected class")
+        };
+        assert_eq!(name, "Point");
+        assert!(matches!(&fields[0], ClassField::PrivateField(name, _) if name == "x"));
+        assert!(matches!(&fields[1], ClassField::PublicField(name, _) if name == "y"));
+        let ClassMethod::PublicMethod(name, method) = &methods[0] else {
+            panic!("expected method")
+        };
+        assert_eq!(name, "get");
+        assert!(matches!(
+            method.body[0].kind,
+            S::Assign {
+                target: AssignTarget::Member(_),
+                ..
+            }
+        ));
+        assert!(
+            matches!(&method.body[1].kind, S::Return(Some(e)) if matches!(e.kind, E::Member(_)))
+        );
+        assert!(
+            matches!(&statements[1].kind, S::Var { value, .. } if matches!(&value.kind, E::Call { name, .. } if name == "Point"))
+        );
+        assert!(
+            matches!(&statements[2].kind, S::Var { value, .. } if matches!(value.kind, E::Member(_)))
+        );
+        assert!(
+            matches!(&statements[3].kind, S::Print(e) if matches!(&e.kind, E::Call { callee: Some(_), .. }))
+        );
+        assert!(matches!(
+            statements[4].kind,
+            S::Assign {
+                target: AssignTarget::Member(_),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn throw_and_assert() {
+        let statements = Parser::new()
+            .parse("throw('error'); assert(1 == 1);")
+            .unwrap();
+        assert!(
+            matches!(&statements[0].kind, S::Throw(e) if matches!(&e.kind, E::String(s) if s == "error"))
+        );
+        assert!(
+            matches!(&statements[1].kind, S::Assert(e) if matches!(e.kind, E::Binary { op: BinaryOp::Equal, .. }))
+        );
+    }
+
+    #[test]
+    fn statements_and_nested_expressions_have_source_spans() {
+        let source = "var s = \"é🐇\";\nthrow((s + 2) * 3);";
+        let statements = Parser::new().parse(source).unwrap();
+        let slice = |span: SourceSpan| &source[span.start..span.end];
+        assert_eq!(slice(statements[0].span), "var s = \"é🐇\";");
+        let S::Var { value, .. } = &statements[0].kind else {
+            panic!("expected var")
+        };
+        assert_eq!(slice(value.span), "\"é🐇\"");
+        assert_eq!(slice(statements[1].span), "throw((s + 2) * 3);");
+        let S::Throw(expr) = &statements[1].kind else {
+            panic!("expected throw")
+        };
+        assert_eq!(slice(expr.span), "(s + 2) * 3");
+        let E::Binary { left, right, .. } = &expr.kind else {
+            panic!("expected binary")
+        };
+        assert_eq!(slice(left.span), "(s + 2)");
+        assert_eq!(slice(right.span), "3");
+        let E::Binary { left, right, .. } = &left.kind else {
+            panic!("expected nested binary")
+        };
+        assert_eq!(slice(left.span), "s");
+        assert_eq!(slice(right.span), "2");
+    }
+
+    #[test]
+    fn call_and_receiver_spans_are_preserved() {
+        let source = "print(point.get(4));";
+        let statements = Parser::new().parse(source).unwrap();
+        let S::Print(expr) = &statements[0].kind else {
+            panic!("expected print")
+        };
+        let slice = |span: SourceSpan| &source[span.start..span.end];
+        assert_eq!(slice(expr.span), "point.get(4)");
+        let E::Call {
+            callee: Some(member),
+            arguments,
+            ..
+        } = &expr.kind
+        else {
+            panic!("expected call")
+        };
+        assert_eq!(slice(member.object.span), "point");
+        assert_eq!(slice(arguments[0].span), "4");
+    }
+    #[test]
+    fn binary_tree_and_spans_match_entire_source() {
+        use crate::parser::{Expression, Statement};
+        let source = "1 + 2 * 3;";
+        let expr = |kind, start, end| Expression {
+            kind,
+            span: SourceSpan { start, end },
+        };
+        let expected = Statement {
+            span: SourceSpan { start: 0, end: 10 },
+            kind: S::Expression(expr(
+                E::Binary {
+                    op: BinaryOp::Add,
+                    left: Box::new(expr(E::Number(1), 0, 1)),
+                    right: Box::new(expr(
+                        E::Binary {
+                            op: BinaryOp::Multiply,
+                            left: Box::new(expr(E::Number(2), 4, 5)),
+                            right: Box::new(expr(E::Number(3), 8, 9)),
+                        },
+                        4,
+                        9,
+                    )),
                 },
-                Statement::Function(FunctionDefinition {
-                    name: "test".to_string(),
-                    parameters: vec!["a".to_string()],
-                    body: vec![Statement::Return(Some(Expression::Binary {
-                        op: BinaryOp::Add,
-                        left: Box::new(Expression::Variable("a".to_string())),
-                        right: Box::new(Expression::Number(1))
-                    }))]
-                }),
-                Statement::Assign {
-                    target: AssignTarget::Variable("x".to_string()),
-                    value: Expression::Call {
-                        callee: None,
-                        name: "test".to_string(),
-                        arguments: vec![Expression::Number(1)]
-                    }
-                }
-            ]
-        );
+                0,
+                9,
+            )),
+        };
+        assert_eq!(Parser::new().parse(source).unwrap(), vec![expected]);
     }
 
     #[test]
-    fn read_file() {
-        let mut parser = Parser::new();
-        let state = parser
-            .parse("var text = read_file(\"input.txt\");print(text);")
-            .unwrap();
-
-        println!("{:#?}", state);
+    fn function_body_call_and_argument_spans_are_exact() {
+        let source = "fn f(a) { return a; }\nvar x = f(4);";
+        let statements = Parser::new().parse(source).unwrap();
+        assert_eq!(statements.len(), 2);
         assert_eq!(
-            state,
-            vec![
-                Statement::Var {
-                    name: "text".to_string(),
-                    value: Expression::FileRead("input.txt".to_string())
-                },
-                Statement::Print(Expression::Variable("text".to_string()))
-            ]
+            &source[statements[0].span.start..statements[0].span.end],
+            "fn f(a) { return a; }"
         );
+        let S::Function(function) = &statements[0].kind else {
+            panic!("expected function")
+        };
+        assert_eq!(function.name, "f");
+        assert_eq!(function.parameters, ["a"]);
+        assert_eq!(function.body.len(), 1);
+        assert_eq!(
+            &source[function.body[0].span.start..function.body[0].span.end],
+            "return a;"
+        );
+        let S::Return(Some(value)) = &function.body[0].kind else {
+            panic!("expected return value")
+        };
+        assert!(matches!(&value.kind, E::Variable(name) if name == "a"));
+        assert_eq!(&source[value.span.start..value.span.end], "a");
+        let S::Var { name, value } = &statements[1].kind else {
+            panic!("expected declaration")
+        };
+        assert_eq!(name, "x");
+        assert_eq!(
+            &source[statements[1].span.start..statements[1].span.end],
+            "var x = f(4);"
+        );
+        assert_eq!(&source[value.span.start..value.span.end], "f(4)");
+        let E::Call {
+            name,
+            callee,
+            arguments,
+        } = &value.kind
+        else {
+            panic!("expected call")
+        };
+        assert_eq!(name, "f");
+        assert!(callee.is_none());
+        assert_eq!(arguments.len(), 1);
+        assert!(matches!(arguments[0].kind, E::Number(4)));
+        assert_eq!(&source[arguments[0].span.start..arguments[0].span.end], "4");
     }
 
     #[test]
-    fn write_file() {
-        let mut parser = Parser::new();
-        let state = parser
-            .parse("write_file(\"output.txt\", \"abc\");")
-            .unwrap();
-
-        println!("{:#?}", state);
+    fn assert_parses_condition_and_span() {
+        let source = "assert(2 < 3);";
+        let statements = Parser::new().parse(source).unwrap();
+        assert_eq!(statements.len(), 1);
         assert_eq!(
-            state,
-            vec![Statement::FileWrite {
-                file: "output.txt".to_string(),
-                value: Expression::String("abc".to_string())
-            }]
+            statements[0].span,
+            SourceSpan {
+                start: 0,
+                end: source.len()
+            }
         );
+        let S::Assert(condition) = &statements[0].kind else {
+            panic!("expected assert")
+        };
+        assert_eq!(&source[condition.span.start..condition.span.end], "2 < 3");
+        let E::Binary {
+            op: BinaryOp::LessThan,
+            left,
+            right,
+        } = &condition.kind
+        else {
+            panic!("expected comparison")
+        };
+        assert!(matches!(left.kind, E::Number(2)));
+        assert!(matches!(right.kind, E::Number(3)));
     }
 
     #[test]
-    fn delete_file() {
-        let mut parser = Parser::new();
-        let state = parser
-            .parse("var deleted = delete_file(\"input.txt\");print(deleted);")
-            .unwrap();
-
-        println!("{:#?}", state);
-        assert_eq!(
-            state,
-            vec![
-                Statement::Var {
-                    name: "deleted".to_string(),
-                    value: Expression::FileDelete("input.txt".to_string())
-                },
-                Statement::Print(Expression::Variable("deleted".to_string()))
-            ]
-        );
+    fn assert_rejects_missing_parentheses_or_condition() {
+        for source in ["assert 1;", "assert();", "assert(1;"] {
+            assert!(Parser::new().parse(source).is_err(), "accepted {source}");
+        }
     }
 
     #[test]
-    fn exists_file() {
-        let mut parser = Parser::new();
-        let state = parser
-            .parse("var exists = exists_file(\"input.txt\");print(exists);")
-            .unwrap();
-
-        println!("{:#?}", state);
-        assert_eq!(
-            state,
-            vec![
-                Statement::Var {
-                    name: "exists".to_string(),
-                    value: Expression::FileExists("input.txt".to_string())
-                },
-                Statement::Print(Expression::Variable("exists".to_string()))
-            ]
-        );
-    }
-
-    #[test]
-    fn class_definition() {
-        let mut parser = Parser::new();
-        let state = parser
-            .parse(
-                r"
-class Point {
-    priv z = 0;
-    y = 1;
-    x = 5;
-
-    fn getDistance() {
-        return 1 + 2;
-    }
-}
-",
-            )
-            .unwrap();
-
-        println!("{:#?}", state);
-        assert_eq!(
-            state,
-            vec![Statement::Expression(Expression::Class {
-                name: "Point".to_string(),
-                inherit_from: None,
-                fields: vec![
-                    PrivateField("z".to_string(), Expression::Number(0)),
-                    PublicField("y".to_string(), Expression::Number(1)),
-                    PublicField("x".to_string(), Expression::Number(5))
-                ],
-                methods: vec![PublicMethod(
-                    "getDistance".to_string(),
-                    FunctionDefinition {
-                        name: "getDistance".to_string(),
-                        parameters: vec![],
-                        body: vec![Statement::Return(Some(Expression::Binary {
-                            op: BinaryOp::Add,
-                            left: Box::new(Expression::Number(1)),
-                            right: Box::new(Expression::Number(2))
-                        }))]
-                    }
-                )]
-            })]
-        );
-    }
-
-    #[test]
-    fn class_member_value() {
-        let mut parser = Parser::new();
-        let state = parser
-            .parse(
-                r"
-class Point {
-    priv z = 0;
-    y = 1;
-    x = 5;
-
-    fn getDistance() {
-        return this.y + 2;
-    }
-}
-",
-            )
-            .unwrap();
-
-        println!("{:#?}", state);
-        assert_eq!(
-            state,
-            vec![Statement::Expression(Expression::Class {
-                name: "Point".to_string(),
-                inherit_from: None,
-                fields: vec![
-                    PrivateField("z".to_string(), Expression::Number(0)),
-                    PublicField("y".to_string(), Expression::Number(1)),
-                    PublicField("x".to_string(), Expression::Number(5))
-                ],
-                methods: vec![PublicMethod(
-                    "getDistance".to_string(),
-                    FunctionDefinition {
-                        name: "getDistance".to_string(),
-                        parameters: vec![],
-                        body: vec![Statement::Return(Some(Expression::Binary {
-                            op: BinaryOp::Add,
-                            left: Box::new(Expression::Member(MemberValue {
-                                object: Box::new(Expression::This),
-                                property: "y".to_string()
-                            })),
-                            right: Box::new(Expression::Number(2))
-                        }))]
-                    }
-                )]
-            })]
-        );
-    }
-
-    #[test]
-    fn class_member_assign() {
-        let mut parser = Parser::new();
-        let state = parser
-            .parse(
-                r"
-class Point {
-    priv z = 0;
-    y = 1;
-    x = 5;
-
-    fn getDistance() {
-        this.y = this.y + 1;
-        return this.y + 2;
-    }
-}
-",
-            )
-            .unwrap();
-
-        println!("{:#?}", state);
-        assert_eq!(
-            state,
-            vec![Statement::Expression(Expression::Class {
-                name: "Point".to_string(),
-                inherit_from: None,
-                fields: vec![
-                    PrivateField("z".to_string(), Expression::Number(0)),
-                    PublicField("y".to_string(), Expression::Number(1)),
-                    PublicField("x".to_string(), Expression::Number(5))
-                ],
-                methods: vec![PublicMethod(
-                    "getDistance".to_string(),
-                    FunctionDefinition {
-                        name: "getDistance".to_string(),
-                        parameters: vec![],
-                        body: vec![
-                            Statement::Assign {
-                                target: AssignTarget::Member(MemberValue {
-                                    object: Box::new(Expression::This),
-                                    property: "y".to_string()
-                                }),
-                                value: Expression::Binary {
-                                    op: BinaryOp::Add,
-                                    left: Box::new(Expression::Member(MemberValue {
-                                        object: Box::new(Expression::This),
-                                        property: "y".to_string()
-                                    })),
-                                    right: Box::new(Expression::Number(1))
-                                }
-                            },
-                            Statement::Return(Some(Expression::Binary {
-                                op: BinaryOp::Add,
-                                left: Box::new(Expression::Member(MemberValue {
-                                    object: Box::new(Expression::This),
-                                    property: "y".to_string()
-                                })),
-                                right: Box::new(Expression::Number(2))
-                            }))
-                        ]
-                    }
-                )]
-            })]
-        );
-    }
-
-    #[test]
-    fn class_member_access() {
-        let mut parser = Parser::new();
-        let state = parser
-            .parse(
-                r"
-class Point {
-    priv z = 0;
-    y = 1;
-    x = 5;
-
-    fn getDistance() {
-        return this.y + 2;
-    }
-}
-
-var point = Point(3, 4);
-var a = point.x;
-print(point.getDistance());
-point.color = 'red';
-",
-            )
-            .unwrap();
-
-        println!("{:#?}", state);
-        assert_eq!(
-            state,
-            vec![
-                Statement::Expression(Expression::Class {
-                    name: "Point".to_string(),
-                    inherit_from: None,
-                    fields: vec![
-                        PrivateField("z".to_string(), Expression::Number(0)),
-                        PublicField("y".to_string(), Expression::Number(1)),
-                        PublicField("x".to_string(), Expression::Number(5))
-                    ],
-                    methods: vec![PublicMethod(
-                        "getDistance".to_string(),
-                        FunctionDefinition {
-                            name: "getDistance".to_string(),
-                            parameters: vec![],
-                            body: vec![Statement::Return(Some(Expression::Binary {
-                                op: BinaryOp::Add,
-                                left: Box::new(Expression::Member(MemberValue {
-                                    object: Box::new(Expression::This),
-                                    property: "y".to_string()
-                                })),
-                                right: Box::new(Expression::Number(2))
-                            }))]
-                        }
-                    )]
-                }),
-                Statement::Var {
-                    name: "point".to_string(),
-                    value: Expression::Call {
-                        callee: None,
-                        name: "Point".to_string(),
-                        arguments: vec![Expression::Number(3), Expression::Number(4)]
-                    }
-                },
-                Statement::Var {
-                    name: "a".to_string(),
-                    value: Expression::Member(MemberValue {
-                        object: Box::new(Expression::Variable("point".to_string())),
-                        property: "x".to_string()
-                    })
-                },
-                Statement::Print(Expression::Call {
-                    callee: Some(MemberValue {
-                        object: Box::new(Expression::Variable("point".to_string())),
-                        property: "getDistance".to_string()
-                    }),
-                    name: "point".to_string(),
-                    arguments: vec![]
-                }),
-                Statement::Assign {
-                    target: AssignTarget::Member(MemberValue {
-                        object: Box::new(Expression::Variable("point".to_string())),
-                        property: "color".to_string()
-                    }),
-                    value: Expression::String("red".to_string())
-                }
-            ]
-        );
-    }
-
-    #[test]
-    fn throw_error() {
-        let mut parser = Parser::new();
-        let state = parser.parse("throw('error message');").unwrap();
-
-        println!("{:#?}", state);
-        assert_eq!(
-            state,
-            vec![Statement::Throw(Expression::String(
-                "error message".to_string()
-            ))]
-        );
-    }
-
-    #[test]
-    fn throw_error_variable() {
-        let mut parser = Parser::new();
-        let state = parser
-            .parse("var message = 'error message';\nthrow(message);")
-            .unwrap();
-
-        println!("{:#?}", state);
-        assert_eq!(
-            state,
-            vec![
-                Statement::Var {
-                    name: "message".to_string(),
-                    value: Expression::String("error message".to_string())
-                },
-                Statement::Throw(Expression::Variable("message".to_string()))
-            ]
-        );
+    fn utf8_offsets_are_bytes_and_not_character_positions() {
+        let source = "var text = \"é🐇\";\nthrow(text);";
+        let statements = Parser::new().parse(source).unwrap();
+        assert_eq!(statements[0].span, SourceSpan { start: 0, end: 20 });
+        assert_eq!(statements[1].span, SourceSpan { start: 21, end: 33 });
+        let S::Throw(value) = &statements[1].kind else {
+            panic!("expected throw")
+        };
+        assert_eq!(value.span, SourceSpan { start: 27, end: 31 });
+        assert!(matches!(&value.kind, E::Variable(name) if name == "text"));
     }
 }

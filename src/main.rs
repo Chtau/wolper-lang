@@ -35,17 +35,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .code_entry_point
         .or(args.code_entry_point_positional)
         .unwrap();
-    let code = if code_entry_point.ends_with(".wo") {
+    let (code, file) = if code_entry_point.ends_with(".wo") {
         let path = std::fs::canonicalize(code_entry_point)?;
-        std::fs::read_to_string(path)?
+        (
+            std::fs::read_to_string(&path)?,
+            path.to_string_lossy().to_string(),
+        )
     } else {
-        code_entry_point
+        (code_entry_point, "<inline>".to_string())
     };
 
     let mut vm = VM::new(Environment {
         compiler_trace,
         vm_trace,
     });
-    vm.run(code)?;
+    vm.run(code, file)?;
     Ok(())
 }

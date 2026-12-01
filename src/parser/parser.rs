@@ -1,13 +1,14 @@
+use crate::compiler::source_map::SourceSpan;
 use console::style;
 
 use crate::parser::{
-    BinaryOp, Expression, Statement,
+    BinaryOp, Expression, ExpressionKind, Statement, StatementKind,
     models::{AssignTarget, ClassField, ClassMethod, FunctionDefinition, MemberValue},
-    token::Token,
+    token::{SpannedToken, Token},
 };
 
 pub(crate) struct Parser {
-    tokens: Vec<Token>,
+    tokens: Vec<SpannedToken>,
     position: usize,
 }
 
@@ -26,13 +27,19 @@ impl Parser {
         self.parse_statements()
     }
 
-    fn tokenize(source: &str) -> anyhow::Result<Vec<Token>> {
+    fn tokenize(source: &str) -> anyhow::Result<Vec<SpannedToken>> {
         let chars: Vec<char> = source.chars().collect();
         let mut tokens = vec![];
+        let byte_offsets: Vec<usize> = source
+            .char_indices()
+            .map(|(offset, _)| offset)
+            .chain(std::iter::once(source.len()))
+            .collect();
         let mut i = 0;
 
         while i < chars.len() {
             let ch = chars[i];
+            let token_start = i;
 
             if ch.is_whitespace() {
                 i += 1;
@@ -46,7 +53,13 @@ impl Parser {
                 }
 
                 let number: String = chars[start..i].iter().collect();
-                tokens.push(Token::Number(number.parse()?));
+                tokens.push(SpannedToken {
+                    token: Token::Number(number.parse()?),
+                    span: SourceSpan {
+                        start: byte_offsets[token_start],
+                        end: byte_offsets[i],
+                    },
+                });
                 continue;
             }
 
@@ -62,7 +75,13 @@ impl Parser {
                 }
                 i += 2;
 
-                tokens.push(Token::String(chars[start..i - 1].iter().collect()));
+                tokens.push(SpannedToken {
+                    token: Token::String(chars[start..i - 1].iter().collect()),
+                    span: SourceSpan {
+                        start: byte_offsets[token_start],
+                        end: byte_offsets[i],
+                    },
+                });
                 continue;
             }
 
@@ -74,25 +93,33 @@ impl Parser {
 
                 let value: String = chars[start..i].iter().collect();
                 // check for reserved keyword tokens
-                match value.as_str() {
-                    "var" => tokens.push(Token::Var),
-                    "print" => tokens.push(Token::Print),
-                    "read" => tokens.push(Token::Read),
-                    "if" => tokens.push(Token::If),
-                    "else" => tokens.push(Token::Else),
-                    "while" => tokens.push(Token::While),
-                    "fn" => tokens.push(Token::Function),
-                    "return" => tokens.push(Token::Return),
-                    "read_file" => tokens.push(Token::ReadFile),
-                    "write_file" => tokens.push(Token::WriteFile),
-                    "delete_file" => tokens.push(Token::DeleteFile),
-                    "exists_file" => tokens.push(Token::ExistsFile),
-                    "this" => tokens.push(Token::This),
-                    "priv" => tokens.push(Token::Private),
-                    "class" => tokens.push(Token::Class),
-                    "throw" => tokens.push(Token::Throw),
-                    _ => tokens.push(Token::Identifier(value)),
-                }
+                let token = match value.as_str() {
+                    "var" => Token::Var,
+                    "print" => Token::Print,
+                    "read" => Token::Read,
+                    "if" => Token::If,
+                    "else" => Token::Else,
+                    "while" => Token::While,
+                    "fn" => Token::Function,
+                    "return" => Token::Return,
+                    "read_file" => Token::ReadFile,
+                    "write_file" => Token::WriteFile,
+                    "delete_file" => Token::DeleteFile,
+                    "exists_file" => Token::ExistsFile,
+                    "this" => Token::This,
+                    "priv" => Token::Private,
+                    "class" => Token::Class,
+                    "throw" => Token::Throw,
+                    "assert" => Token::Assert,
+                    _ => Token::Identifier(value),
+                };
+                tokens.push(SpannedToken {
+                    token,
+                    span: SourceSpan {
+                        start: byte_offsets[token_start],
+                        end: byte_offsets[i],
+                    },
+                });
 
                 continue;
             }
@@ -132,37 +159,51 @@ impl Parser {
                 }
             }
 
-            tokens.push(token);
             i += 1;
+            tokens.push(SpannedToken {
+                token,
+                span: SourceSpan {
+                    start: byte_offsets[token_start],
+                    end: byte_offsets[i],
+                },
+            });
         }
 
-        tokens.push(Token::End);
+        tokens.push(SpannedToken {
+            token: Token::End,
+            span: SourceSpan {
+                start: source.len(),
+                end: source.len(),
+            },
+        });
         Ok(tokens)
     }
 
     fn peek(&self) -> Token {
-        self.tokens[self.position].clone()
+        self.tokens[self.position].token.clone()
     }
 
     fn peek_position(&self, offset: usize) -> Option<Token> {
         if self.tokens.len() > self.position + offset {
-            Some(self.tokens[self.position + offset].clone())
+            Some(self.tokens[self.position + offset].token.clone())
         } else {
             None
         }
     }
 
     fn advance(&mut self) -> Token {
-        let token = self.tokens[self.position].clone();
+        let token = self.tokens[self.position].token.clone();
         self.position += 1;
         token
     }
 
     fn parse_expression(&mut self, min_bp: u8) -> anyhow::Result<Expression> {
+        let start = self.tokens[self.position].span.start;
+        let first_span = self.tokens[self.position].span;
         // Parse the expression's left-hand side.
-        let mut left = match self.advance() {
-            Token::Number(n) => Expression::Number(n),
-            Token::String(n) => Expression::String(n),
+        let left = match self.advance() {
+            Token::Number(n) => ExpressionKind::Number(n),
+            Token::String(n) => ExpressionKind::String(n),
             Token::Identifier(name) => {
                 // before we check if what we should do with the identifier check if a member access follows.
                 let mut member = None;
@@ -177,7 +218,10 @@ impl Parser {
                     };
 
                     member = Some(MemberValue {
-                        object: Box::new(Expression::Variable(name.clone())),
+                        object: Box::new(Expression {
+                            kind: ExpressionKind::Variable(name.clone()),
+                            span: first_span,
+                        }),
                         property,
                     });
                 }
@@ -199,15 +243,15 @@ impl Parser {
                     }
                     self.advance(); // close parameters )
 
-                    Expression::Call {
+                    ExpressionKind::Call {
                         callee: member,
                         name,
                         arguments: args,
                     }
                 } else if member.is_some() {
-                    Expression::Member(member.unwrap())
+                    ExpressionKind::Member(member.unwrap())
                 } else {
-                    Expression::Variable(name)
+                    ExpressionKind::Variable(name)
                 }
             }
             Token::LeftParen => {
@@ -215,12 +259,12 @@ impl Parser {
                 if self.advance() != Token::RightParen {
                     anyhow::bail!("expected ')'");
                 }
-                expr
+                expr.kind
             }
             Token::Read => {
                 self.advance(); // open paren (
                 self.advance(); // close paren )
-                Expression::Read
+                ExpressionKind::Read
             }
             Token::ReadFile => {
                 self.advance(); // open paren (
@@ -234,7 +278,7 @@ impl Parser {
                         file_token
                     )
                 };
-                Expression::FileRead(file)
+                ExpressionKind::FileRead(file)
             }
             Token::DeleteFile => {
                 self.advance(); // open paren (
@@ -248,7 +292,7 @@ impl Parser {
                         file_token
                     )
                 };
-                Expression::FileDelete(file)
+                ExpressionKind::FileDelete(file)
             }
             Token::ExistsFile => {
                 self.advance(); // open paren (
@@ -262,9 +306,9 @@ impl Parser {
                         file_token
                     )
                 };
-                Expression::FileExists(file)
+                ExpressionKind::FileExists(file)
             }
-            Token::This => Expression::This,
+            Token::This => ExpressionKind::This,
             Token::Class => {
                 let class_name_token = self.advance();
                 let class_name = if let Token::Identifier(value) = class_name_token {
@@ -287,8 +331,8 @@ impl Parser {
                     }
                     let statement = self.parse_statement()?;
 
-                    match &statement {
-                        Statement::Assign { target, value } => {
+                    match &statement.kind {
+                        StatementKind::Assign { target, value } => {
                             let name = if let AssignTarget::Variable(name) = target {
                                 name.to_string()
                             } else {
@@ -303,7 +347,7 @@ impl Parser {
                                 fields.push(ClassField::PublicField(name, value.clone()));
                             }
                         }
-                        Statement::Function(func) => {
+                        StatementKind::Function(func) => {
                             if is_priv {
                                 methods.push(ClassMethod::PrivateMethod(
                                     func.name.to_owned(),
@@ -330,7 +374,7 @@ impl Parser {
 
                 self.advance(); // }
 
-                Expression::Class {
+                ExpressionKind::Class {
                     name: class_name,
                     inherit_from: None,
                     fields,
@@ -339,6 +383,14 @@ impl Parser {
             }
 
             token => anyhow::bail!("invalid expression start token; found {token:?}"),
+        };
+
+        let mut left = Expression {
+            kind: left,
+            span: SourceSpan {
+                start,
+                end: self.tokens[self.position - 1].span.end,
+            },
         };
 
         // Consume infix operators while their precedence is high enough.
@@ -371,13 +423,25 @@ impl Parser {
                     if self.advance() != Token::RightParen {
                         anyhow::bail!("expected ')' after arguments");
                     }
-                    left = Expression::Call {
-                        name: member.property.clone(),
-                        callee: Some(member),
-                        arguments,
+                    left = Expression {
+                        span: SourceSpan {
+                            start,
+                            end: self.tokens[self.position - 1].span.end,
+                        },
+                        kind: ExpressionKind::Call {
+                            name: member.property.clone(),
+                            callee: Some(member),
+                            arguments,
+                        },
                     };
                 } else {
-                    left = Expression::Member(member);
+                    left = Expression {
+                        kind: ExpressionKind::Member(member),
+                        span: SourceSpan {
+                            start,
+                            end: self.tokens[self.position - 1].span.end,
+                        },
+                    };
                 }
                 continue;
             }
@@ -408,10 +472,14 @@ impl Parser {
                 _ => anyhow::bail!("expected an operator"),
             };
 
-            left = Expression::Binary {
-                op: binary_op,
-                left: Box::new(left),
-                right: Box::new(right),
+            let end = right.span.end;
+            left = Expression {
+                span: SourceSpan { start, end },
+                kind: ExpressionKind::Binary {
+                    op: binary_op,
+                    left: Box::new(left),
+                    right: Box::new(right),
+                },
             };
         }
 
@@ -419,6 +487,8 @@ impl Parser {
     }
 
     fn parse_statement(&mut self) -> anyhow::Result<Statement> {
+        let start = self.tokens[self.position].span.start;
+        let first_span = self.tokens[self.position].span;
         // we peek only because the first token could already be a expression token
         let statement = match self.peek() {
             Token::Var => {
@@ -440,7 +510,7 @@ impl Parser {
                         assign_token
                     )
                 };
-                Statement::Var {
+                StatementKind::Var {
                     name: name,
                     value: self.parse_expression(0)?,
                 }
@@ -461,9 +531,12 @@ impl Parser {
                     if self.peek() == Token::Assign {
                         // because we peeked position we advance for both
                         self.advance();
-                        Statement::Assign {
+                        StatementKind::Assign {
                             target: AssignTarget::Member(MemberValue {
-                                object: Box::new(Expression::Variable(name.clone())),
+                                object: Box::new(Expression {
+                                    kind: ExpressionKind::Variable(name.clone()),
+                                    span: first_span,
+                                }),
                                 property,
                             }),
                             value: self.parse_expression(0)?,
@@ -480,18 +553,18 @@ impl Parser {
                         // because we peeked position we advance for both
                         self.advance();
                         self.advance();
-                        Statement::Assign {
+                        StatementKind::Assign {
                             target: AssignTarget::Variable(name),
                             value: self.parse_expression(0)?,
                         }
                     } else {
-                        Statement::Expression(self.parse_expression(0)?)
+                        StatementKind::Expression(self.parse_expression(0)?)
                     }
                 }
             }
             Token::This => {
                 let member_expr = self.parse_expression(0)?;
-                let member = if let Expression::Member(member) = member_expr {
+                let member = if let ExpressionKind::Member(member) = member_expr.kind {
                     member
                 } else {
                     anyhow::bail!(
@@ -502,12 +575,12 @@ impl Parser {
 
                 if self.peek() == Token::Assign {
                     self.advance();
-                    Statement::Assign {
+                    StatementKind::Assign {
                         target: AssignTarget::Member(member),
                         value: self.parse_expression(0)?,
                     }
                 } else {
-                    Statement::Expression(self.parse_expression(0)?)
+                    StatementKind::Expression(self.parse_expression(0)?)
                 }
             }
             Token::Print => {
@@ -515,14 +588,27 @@ impl Parser {
                 self.advance(); // open parameters (
                 let expr = self.parse_expression(0)?;
                 self.advance(); // close parameters )
-                Statement::Print(expr)
+                StatementKind::Print(expr)
+            }
+            Token::Assert => {
+                self.advance();
+                if self.peek() != Token::LeftParen {
+                    anyhow::bail!("expected '(' after assert");
+                }
+                self.advance();
+                let condition = self.parse_expression(0)?;
+                if self.peek() != Token::RightParen {
+                    anyhow::bail!("expected ')' after assert condition");
+                }
+                self.advance();
+                StatementKind::Assert(condition)
             }
             Token::Throw => {
                 self.advance();
                 self.advance(); // open parameters (
                 let expr = self.parse_expression(0)?;
                 self.advance(); // close parameters )
-                Statement::Throw(expr)
+                StatementKind::Throw(expr)
             }
             Token::If => {
                 self.advance();
@@ -540,7 +626,7 @@ impl Parser {
                     self.advance(); // close else block }
                 }
 
-                Statement::If {
+                StatementKind::If {
                     condition,
                     then_branch,
                     else_branch,
@@ -553,7 +639,7 @@ impl Parser {
                 let while_body = self.parse_statements()?;
                 self.advance(); // close then block }
 
-                Statement::While {
+                StatementKind::While {
                     condition,
                     body: while_body,
                 }
@@ -595,7 +681,7 @@ impl Parser {
                 let function_body = self.parse_statements()?;
                 self.advance(); // close body }
 
-                Statement::Function(FunctionDefinition {
+                StatementKind::Function(FunctionDefinition {
                     name,
                     parameters: params,
                     body: function_body,
@@ -609,7 +695,7 @@ impl Parser {
                     Some(self.parse_expression(0)?)
                 };
 
-                Statement::Return(value)
+                StatementKind::Return(value)
             }
             Token::WriteFile => {
                 self.advance();
@@ -626,12 +712,12 @@ impl Parser {
                         file_token
                     )
                 };
-                Statement::FileWrite {
+                StatementKind::FileWrite {
                     file,
                     value: write_value,
                 }
             }
-            _ => Statement::Expression(self.parse_expression(0)?),
+            _ => StatementKind::Expression(self.parse_expression(0)?),
         };
 
         // remove ; for statement end
@@ -639,10 +725,14 @@ impl Parser {
         if token == Token::Semicolon {
             self.advance();
         }
-        Ok(statement)
+        let end = self.tokens[self.position - 1].span.end;
+        Ok(Statement {
+            kind: statement,
+            span: SourceSpan { start, end },
+        })
     }
 
-    pub fn parse_statements(&mut self) -> anyhow::Result<Vec<Statement>> {
+    fn parse_statements(&mut self) -> anyhow::Result<Vec<Statement>> {
         let mut statements = vec![];
 
         while self.peek() != Token::End {

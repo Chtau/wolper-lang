@@ -24,3 +24,8 @@ var same = p.get();
 var other = Other();
 var distinct = other.get();
 var global = get();
+
+assert(result == 5);
+assert(same == 5);
+assert(distinct == 99);
+assert(global == 7);

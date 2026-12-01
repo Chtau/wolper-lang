@@ -1,3 +1,5 @@
+use crate::compiler::source_map::SourceSpan;
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum BinaryOp {
     Add,
@@ -9,7 +11,13 @@ pub(crate) enum BinaryOp {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Expression {
+pub(crate) struct Expression {
+    pub kind: ExpressionKind,
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum ExpressionKind {
     Number(i64),
     String(String),
     Variable(String),
@@ -69,7 +77,13 @@ pub(crate) enum AssignTarget {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Statement {
+pub(crate) struct Statement {
+    pub kind: StatementKind,
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum StatementKind {
     Var {
         name: String,
         value: Expression,
@@ -80,6 +94,7 @@ pub(crate) enum Statement {
     },
     Print(Expression),
     Throw(Expression),
+    Assert(Expression),
     If {
         condition: Expression,
         then_branch: Vec<Statement>,

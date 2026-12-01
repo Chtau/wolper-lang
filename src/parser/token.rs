@@ -1,3 +1,11 @@
+use crate::compiler::source_map::SourceSpan;
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct SpannedToken {
+    pub(super) token: Token,
+    pub(super) span: SourceSpan,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Token {
     Number(i64),
@@ -32,6 +40,7 @@ pub(super) enum Token {
     Private,
     Class,
     Throw,
+    Assert,
 
     ReadFile,
     WriteFile,

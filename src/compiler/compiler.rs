@@ -3,8 +3,9 @@ use std::collections::HashMap;
 use anyhow::{Ok, bail};
 
 use crate::{
+    compiler::source_map::SourceMap,
     parser::{
-        BinaryOp, Expression, Parser, Statement,
+        BinaryOp, Expression, ExpressionKind, Parser, Statement, StatementKind,
         models::{AssignTarget, ClassField, ClassMethod, FunctionDefinition, MemberValue},
     },
     vm::{Environment, Instruction, Value, instructions::MethodInfo},
@@ -32,6 +33,7 @@ pub(crate) struct Compiler {
     global_functions: HashMap<String, usize>,
     call_placeholders: HashMap<String, Placeholder>,
     class_table: HashMap<String, ClassDefinition>,
+    source_map: SourceMap,
 }
 
 impl Compiler {
@@ -43,16 +45,19 @@ impl Compiler {
             global_functions: HashMap::new(),
             call_placeholders: HashMap::new(),
             class_table: HashMap::new(),
+            source_map: SourceMap::new(),
         }
     }
 
-    pub(crate) fn compile(&mut self, code: &str) -> anyhow::Result<Vec<Instruction>> {
+    pub(crate) fn compile(&mut self, code: &str, file: &str) -> anyhow::Result<Vec<Instruction>> {
         self.function_table.clear();
         self.global_functions.clear();
         self.call_placeholders.clear();
         self.class_table.clear();
+        self.source_map.clear();
         let statements = self.parser.parse(code)?;
 
+        self.source_map.add_file(file, code);
         let mut instructions = vec![];
         let mut slot_index = HashMap::new();
         self.compile_statements(&mut instructions, &mut slot_index, &statements)?;
@@ -61,13 +66,18 @@ impl Compiler {
         // handling classes
         let mut class_functions = Vec::new();
         for statement in &statements {
-            if let Statement::Expression(Expression::Class {
-                name,
-                fields,
-                methods,
+            if let StatementKind::Expression(Expression {
+                kind:
+                    ExpressionKind::Class {
+                        name,
+                        fields,
+                        methods,
+                        ..
+                    },
                 ..
-            }) = statement
+            }) = &statement.kind
             {
+                let class_start = instructions.len();
                 if self.class_table.contains_key(name) {
                     bail!("duplicate class '{}'", name);
                 }
@@ -117,6 +127,12 @@ impl Compiler {
                     private_fields,
                     methods: HashMap::new(),
                 };
+                self.source_map.map_instructions(
+                    class_start,
+                    instructions.len(),
+                    0,
+                    statement.span,
+                );
                 self.class_table.insert(
                     name.clone(),
                     ClassDefinition {
@@ -128,7 +144,7 @@ impl Compiler {
         }
         let mut functions = Vec::new();
         for statement in &statements {
-            if let Statement::Function(f) = statement {
+            if let StatementKind::Function(f) = &statement.kind {
                 functions.push((None, f.name.clone(), f.clone(), false));
             }
         }
@@ -158,7 +174,10 @@ impl Compiler {
                 bail!("duplicate parameter in '{}'", name);
             }
             self.compile_statements(&mut instructions, &mut slots, &body)?;
-            if !matches!(body.last(), Some(Statement::Return(_))) {
+            if !matches!(
+                body.last().map(|statement| &statement.kind),
+                Some(StatementKind::Return(_))
+            ) {
                 instructions.push(Instruction::Return);
             }
             let id = self.function_table.len();
@@ -234,6 +253,11 @@ impl Compiler {
         Ok(instructions)
     }
 
+    /// Get the created source code instruction mapping.
+    pub(crate) fn get_source_map(&mut self) -> &SourceMap {
+        &self.source_map
+    }
+
     fn compile_statements(
         &mut self,
         instructions: &mut Vec<Instruction>,
@@ -252,8 +276,9 @@ impl Compiler {
         statement: &Statement,
         instructions: &mut Vec<Instruction>,
     ) -> anyhow::Result<()> {
-        match statement {
-            Statement::Var { name, value } => {
+        let start = instructions.len();
+        match &statement.kind {
+            StatementKind::Var { name, value } => {
                 if slot_index.contains_key(name) {
                     bail!(
                         "already declared variable with the same name in scope. {}",
@@ -266,7 +291,7 @@ impl Compiler {
                 self.code_gen_expression(slot_index, value, instructions)?;
                 instructions.push(Instruction::Store(slot));
             }
-            Statement::Assign { target, value } => match target {
+            StatementKind::Assign { target, value } => match target {
                 AssignTarget::Variable(name) => {
                     let slot = *slot_index
                         .get(name)
@@ -280,15 +305,19 @@ impl Compiler {
                     instructions.push(Instruction::SetField(member.property.clone()));
                 }
             },
-            Statement::Print(expression) => {
+            StatementKind::Print(expression) => {
                 self.code_gen_expression(slot_index, expression, instructions)?;
                 instructions.push(Instruction::Print);
             }
-            Statement::Throw(expression) => {
+            StatementKind::Assert(expression) => {
+                self.code_gen_expression(slot_index, expression, instructions)?;
+                instructions.push(Instruction::Assert);
+            }
+            StatementKind::Throw(expression) => {
                 self.code_gen_expression(slot_index, expression, instructions)?;
                 instructions.push(Instruction::Throw);
             }
-            Statement::If {
+            StatementKind::If {
                 condition,
                 then_branch,
                 else_branch,
@@ -322,7 +351,7 @@ impl Compiler {
                     instructions[end_jump] = Instruction::Jump(instructions.len());
                 }
             }
-            Statement::While { condition, body } => {
+            StatementKind::While { condition, body } => {
                 let loop_start = instructions.len();
 
                 self.code_gen_expression(slot_index, condition, instructions)?;
@@ -339,13 +368,13 @@ impl Compiler {
                 // replace the exit jump
                 instructions[exit_jump] = Instruction::JumpIfFalse(instructions.len());
             }
-            Statement::Function(_) => {
+            StatementKind::Function(_) => {
                 // functions are compiled in an extra pass
             }
-            Statement::Expression(expr) => {
+            StatementKind::Expression(expr) => {
                 self.code_gen_expression(slot_index, expr, instructions)?;
             }
-            Statement::Return(expr) => {
+            StatementKind::Return(expr) => {
                 if let Some(expr) = expr {
                     self.code_gen_expression(slot_index, expr, instructions)?;
                     instructions.push(Instruction::ReturnValue);
@@ -353,12 +382,14 @@ impl Compiler {
                     instructions.push(Instruction::Return);
                 }
             }
-            Statement::FileWrite { file, value } => {
+            StatementKind::FileWrite { file, value } => {
                 self.code_gen_expression(slot_index, value, instructions)?;
                 instructions.push(Instruction::Push(Value::String(file.to_string())));
                 instructions.push(Instruction::FileWrite);
             }
         }
+        self.source_map
+            .map_instructions(start, instructions.len(), 0, statement.span);
         Ok(())
     }
 
@@ -368,20 +399,21 @@ impl Compiler {
         expr: &Expression,
         instructions: &mut Vec<Instruction>,
     ) -> anyhow::Result<()> {
-        match expr {
-            Expression::Number(value) => {
+        let start = instructions.len();
+        match &expr.kind {
+            ExpressionKind::Number(value) => {
                 instructions.push(Instruction::Push(Value::Integer(*value)));
             }
-            Expression::String(value) => {
+            ExpressionKind::String(value) => {
                 instructions.push(Instruction::Push(Value::String(value.clone())));
             }
-            Expression::Variable(name) => {
+            ExpressionKind::Variable(name) => {
                 let slot = slot_index
                     .get(name)
                     .ok_or_else(|| anyhow::anyhow!("undefined variable '{}'", name))?;
                 instructions.push(Instruction::Load(*slot));
             }
-            Expression::Binary { op, left, right } => {
+            ExpressionKind::Binary { op, left, right } => {
                 // Emit operands first, then the operation: this is RPN order.
                 self.code_gen_expression(slot_index, left, instructions)?;
                 self.code_gen_expression(slot_index, right, instructions)?;
@@ -397,7 +429,7 @@ impl Compiler {
 
                 instructions.push(instruction);
             }
-            Expression::Call {
+            ExpressionKind::Call {
                 callee,
                 name,
                 arguments,
@@ -425,22 +457,22 @@ impl Compiler {
                     instructions.push(Instruction::Jump(usize::MAX));
                 }
             }
-            Expression::Read => {
+            ExpressionKind::Read => {
                 instructions.push(Instruction::Read);
             }
-            Expression::FileRead(file) => {
+            ExpressionKind::FileRead(file) => {
                 instructions.push(Instruction::Push(Value::String(file.to_string())));
                 instructions.push(Instruction::FileRead);
             }
-            Expression::FileDelete(file) => {
+            ExpressionKind::FileDelete(file) => {
                 instructions.push(Instruction::Push(Value::String(file.to_string())));
                 instructions.push(Instruction::FileDelete);
             }
-            Expression::FileExists(file) => {
+            ExpressionKind::FileExists(file) => {
                 instructions.push(Instruction::Push(Value::String(file.to_string())));
                 instructions.push(Instruction::FileExists);
             }
-            Expression::Class {
+            ExpressionKind::Class {
                 name: _,
                 inherit_from: _,
                 fields: _,
@@ -448,12 +480,14 @@ impl Compiler {
             } => {
                 // class definitions are compiled in an extra pass
             }
-            Expression::This => instructions.push(Instruction::This),
-            Expression::Member(MemberValue { object, property }) => {
+            ExpressionKind::This => instructions.push(Instruction::This),
+            ExpressionKind::Member(MemberValue { object, property }) => {
                 self.code_gen_expression(slot_index, object, instructions)?;
                 instructions.push(Instruction::GetField(property.to_string()));
             }
         }
+        self.source_map
+            .map_instructions(start, instructions.len(), 0, expr.span);
         Ok(())
     }
 }

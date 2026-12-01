@@ -1,5 +1,6 @@
 pub(crate) mod compiler;
-pub(crate) use compiler::{Compiler};
+pub(crate) mod source_map;
+pub(crate) use compiler::Compiler;
 
 #[cfg(test)]
 mod tests;
