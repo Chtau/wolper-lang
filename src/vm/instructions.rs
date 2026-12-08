@@ -76,6 +76,8 @@ pub(crate) enum Instruction {
     JumpIfFalse(usize),
     Read,
     Print,
+    PushHandler(usize),
+    PopHandler,
     Throw,
     Assert,
     Return,
@@ -128,6 +130,8 @@ impl Display for Instruction {
             Instruction::JumpIfFalse(_) => "JUMP_IF_FALSE",
             Instruction::Read => "READ_STRING",
             Instruction::Print => "PRINT",
+            Instruction::PushHandler(_) => "PUSH_HANDLER",
+            Instruction::PopHandler => "POP_HANDLER",
             Instruction::Throw => "THROW",
             Instruction::Assert => "ASSERT",
             Instruction::Return => "RETURN",
@@ -176,6 +180,9 @@ impl Display for Instruction {
                 "target:{} args: {} locals: {}",
                 target, argument_count, local_count
             )),
+            Instruction::PushHandler(handler) => {
+                Some(format!("{}", style(handler).yellow().bold()))
+            }
             _ => None,
         };
         if let Some(su) = suffix {

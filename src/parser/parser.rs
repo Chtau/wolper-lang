@@ -24,7 +24,11 @@ impl Parser {
         self.position = 0;
         self.tokens = Self::tokenize(code)?;
 
-        self.parse_statements()
+        let statements = self.parse_statements()?;
+        if self.peek() != Token::End {
+            anyhow::bail!("unexpected token: {:?}", self.peek());
+        }
+        Ok(statements)
     }
 
     fn tokenize(source: &str) -> anyhow::Result<Vec<SpannedToken>> {
@@ -109,6 +113,8 @@ impl Parser {
                     "this" => Token::This,
                     "priv" => Token::Private,
                     "class" => Token::Class,
+                    "try" => Token::Try,
+                    "catch" => Token::Catch,
                     "throw" => Token::Throw,
                     "assert" => Token::Assert,
                     _ => Token::Identifier(value),
@@ -603,6 +609,41 @@ impl Parser {
                 self.advance();
                 StatementKind::Assert(condition)
             }
+            Token::Try => {
+                self.advance();
+                if self.advance() != Token::LeftBrace {
+                    anyhow::bail!("expected opening brace after try");
+                }
+                let body = self.parse_statements()?;
+                if self.advance() != Token::RightBrace {
+                    anyhow::bail!("expected closing brace after try block");
+                }
+                if self.advance() != Token::Catch {
+                    anyhow::bail!("expected catch after try block");
+                }
+                if self.advance() != Token::LeftParen {
+                    anyhow::bail!("expected '(' after catch");
+                }
+                let name = match self.advance() {
+                    Token::Identifier(name) => name,
+                    token => anyhow::bail!("expected catch variable, found {token:?}"),
+                };
+                if self.advance() != Token::RightParen {
+                    anyhow::bail!("expected ')' after catch variable");
+                }
+                if self.advance() != Token::LeftBrace {
+                    anyhow::bail!("expected opening brace after catch");
+                }
+                let catch_body = self.parse_statements()?;
+                if self.advance() != Token::RightBrace {
+                    anyhow::bail!("expected closing brace after catch block");
+                }
+                StatementKind::TryCatch {
+                    body,
+                    name,
+                    catch_body,
+                }
+            }
             Token::Throw => {
                 self.advance();
                 self.advance(); // open parameters (
@@ -735,7 +776,7 @@ impl Parser {
     fn parse_statements(&mut self) -> anyhow::Result<Vec<Statement>> {
         let mut statements = vec![];
 
-        while self.peek() != Token::End {
+        while self.peek() != Token::End && self.peek() != Token::RightBrace {
             let statement = self.parse_statement()?;
             statements.push(statement);
             let next = self.peek();
@@ -743,12 +784,6 @@ impl Parser {
                 break;
             }
         }
-        // we technically do not need to advance after End token, but do it for clean behavior
-        let token = self.peek();
-        if token == Token::End {
-            self.advance();
-        }
-
         Ok(statements)
     }
 }

@@ -410,4 +410,17 @@ mod tests {
         assert_eq!(value.span, SourceSpan { start: 27, end: 31 });
         assert!(matches!(&value.kind, E::Variable(name) if name == "text"));
     }
+
+    #[test]
+    fn try_catch_rejects_incomplete_syntax() {
+        for source in [
+            "try {",
+            "try {}",
+            "try {} catch (e) {",
+            "try {} catch () {}",
+            "}",
+        ] {
+            assert!(Parser::new().parse(source).is_err(), "{source}");
+        }
+    }
 }

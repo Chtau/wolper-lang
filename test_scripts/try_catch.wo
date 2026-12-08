@@ -1,0 +1,20 @@
+fn fail() {
+    throw("something went wrong");
+}
+
+var caught = 0;
+try {
+    fail();
+    throw("this should not run");
+} catch (ex) {
+    assert(ex == "something went wrong");
+    caught = 1;
+}
+assert(caught == 1);
+
+try {
+    throw("direct throw");
+} catch (ex) {
+    assert(ex == "direct throw");
+    print(ex);
+}

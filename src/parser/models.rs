@@ -94,6 +94,11 @@ pub(crate) enum StatementKind {
     },
     Print(Expression),
     Throw(Expression),
+    TryCatch {
+        body: Vec<Statement>,
+        name: String,
+        catch_body: Vec<Statement>,
+    },
     Assert(Expression),
     If {
         condition: Expression,

@@ -317,6 +317,36 @@ impl Compiler {
                 self.code_gen_expression(slot_index, expression, instructions)?;
                 instructions.push(Instruction::Throw);
             }
+            StatementKind::TryCatch {
+                body,
+                name,
+                catch_body,
+            } => {
+                let handler = instructions.len();
+                instructions.push(Instruction::PushHandler(usize::MAX));
+                self.compile_statements(instructions, slot_index, body)?;
+                instructions.push(Instruction::PopHandler);
+                let jump = instructions.len();
+                instructions.push(Instruction::Jump(usize::MAX));
+                instructions[handler] = Instruction::PushHandler(instructions.len());
+                // Reserve a unique slot while exposing the catch name only inside its block.
+                let slot = slot_index.len();
+                let hidden = format!("<catch:{slot}>");
+                let previous = slot_index.remove(name);
+                if previous.is_some() {
+                    slot_index.insert(hidden.clone(), previous.unwrap());
+                }
+                slot_index.insert(name.clone(), slot);
+                instructions.push(Instruction::Store(slot));
+                self.compile_statements(instructions, slot_index, catch_body)?;
+                slot_index.remove(name);
+                if let Some(old) = previous {
+                    slot_index.remove(&hidden);
+                    slot_index.insert(name.clone(), old);
+                }
+                slot_index.insert(hidden, slot);
+                instructions[jump] = Instruction::Jump(instructions.len());
+            }
             StatementKind::If {
                 condition,
                 then_branch,

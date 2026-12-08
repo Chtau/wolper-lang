@@ -39,6 +39,8 @@ pub(super) enum Token {
     This,
     Private,
     Class,
+    Try,
+    Catch,
     Throw,
     Assert,
 
