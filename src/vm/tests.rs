@@ -114,4 +114,103 @@ mod tests {
         assert!(error.contains("at assert.wo:1:1"), "{error}");
         Ok(())
     }
+    #[test]
+    fn arithmetic_failures_are_catchable() -> anyhow::Result<()> {
+        let mut vm = VM::new(Environment::default());
+        for (expression, message) in [
+            ("9223372036854775807 + 1", "integer overflow in addition"),
+            (
+                "(0 - 9223372036854775807 - 1) - 1",
+                "integer overflow in subtraction",
+            ),
+            (
+                "9223372036854775807 * 2",
+                "integer overflow in multiplication",
+            ),
+            ("1 / 0", "division by zero"),
+            (
+                "(0 - 9223372036854775807 - 1) / (0 - 1)",
+                "integer overflow in division",
+            ),
+            (
+                "1 + 'bad'",
+                "addition expects two integers or a string and an integer",
+            ),
+            ("'bad' - 1", "operation expects integer operands"),
+        ] {
+            let code = format!(
+                "try {{ var value = {expression}; }} catch (e) {{ assert(e == '{message}'); }}"
+            );
+            vm.run(code, "arithmetic.wo".into())?;
+            let err = vm
+                .run(format!("var value = {expression};"), "arithmetic.wo".into())
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains(message) && err.contains("arithmetic.wo:1:"),
+                "{err}"
+            );
+        }
+        vm.run(
+            "try { if (1) {} } catch (e) { assert(e == 'condition expects a boolean'); }".into(),
+            "condition.wo".into(),
+        )?;
+        Ok(())
+    }
+
+    #[test]
+    fn file_errors_are_catchable_and_missing_file_does_not_exist() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let missing = dir.path().join("missing.txt");
+        let path = missing.to_str().unwrap();
+        let mut vm = VM::new(Environment::default());
+        vm.run(
+            format!("assert(exists_file('{path}') == (1 == 2));"),
+            "files.wo".into(),
+        )?;
+        let code = format!(
+            "var caught = 0; try {{ var result = delete_file('{path}'); }} catch (e) {{ caught = 1; }} assert(caught == 1);"
+        );
+        vm.run(code, "files.wo".into())?;
+        let err = vm
+            .run(
+                format!("var result = delete_file('{path}');"),
+                "files.wo".into(),
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("failed to delete file")
+                && err.contains(path)
+                && err.contains("files.wo:1:"),
+            "{err}"
+        );
+        let existing = dir.path().join("present.txt");
+        std::fs::write(&existing, "hello")?;
+        let existing_path = existing.to_str().unwrap();
+        vm.run(
+            format!(
+                "assert(exists_file('{existing_path}')); assert(delete_file('{existing_path}'));"
+            ),
+            "files.wo".into(),
+        )?;
+        assert!(!existing.exists());
+        // A component that is a file is an I/O error, not a missing file.
+        std::fs::write(&existing, "hello")?;
+        let invalid = existing.join("child");
+        let invalid_path = invalid.to_str().unwrap();
+        let err = vm
+            .run(
+                format!("var result = exists_file('{invalid_path}');"),
+                "files.wo".into(),
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("failed to check file") && err.contains(invalid_path),
+            "{err}"
+        );
+        vm.run(format!("var caught = 0; try {{ var result = exists_file('{invalid_path}'); }} catch (e) {{ caught = 1; }} assert(caught == 1);"), "files.wo".into())?;
+        Ok(())
+    }
 }

@@ -58,6 +58,7 @@ impl Value {
 #[derive(Debug, PartialEq)]
 pub(crate) enum Instruction {
     Halt,
+    #[allow(dead_code)]
     NoOp,
     Push(Value),
     #[allow(dead_code)]
@@ -115,7 +116,7 @@ impl Display for Instruction {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let op = match self {
             Instruction::Halt => "HALT",
-            Instruction::NoOp => "NOOP",
+            Instruction::NoOp => "NO_OP",
             Instruction::Push(_value) => "PUSH",
             Instruction::Add => "ADD",
             Instruction::Pop => "POP",

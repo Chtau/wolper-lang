@@ -5,7 +5,6 @@ use std::{
 };
 
 use anyhow::Context;
-use console::style;
 
 use crate::{
     compiler::Compiler,
@@ -129,72 +128,53 @@ impl VM {
                         self.runtime.stack.push(value.to_owned());
                     }
                     Instruction::Add => {
-                        let b = self.runtime.stack.pop();
-                        let a = self.runtime.stack.pop();
-
-                        if b.is_none() || a.is_none() {
-                            println!(
-                                "{} => {} Missing value on the stack",
-                                Instruction::NoOp,
-                                style("reason:").red()
-                            );
-                            return Ok(true);
-                        }
-                        let b_int = if let Some(Integer(b_i)) = b {
-                            b_i
-                        } else {
-                            println!(
-                                "{} => {} Value b from the stack is not a valid value",
-                                Instruction::NoOp,
-                                style("reason:").red()
-                            );
-                            return Ok(true);
-                        };
-
-                        let value = if let Some(Value::Integer(a)) = a {
-                            Some(Value::Integer(a.wrapping_add(b_int)))
-                        } else if let Some(Value::String(a)) = a {
-                            Some(Value::String(format!("{}{}", a, b_int)))
-                        } else {
-                            None
-                        };
-                        if let Some(value) = value {
-                            if self.env.vm_trace {
-                                instruction_additional_line(format!("Value: {}", &value.to_dev()));
+                        let b = self
+                            .runtime
+                            .stack
+                            .pop()
+                            .ok_or_else(|| anyhow::anyhow!("addition is missing an operand"))?;
+                        let a = self
+                            .runtime
+                            .stack
+                            .pop()
+                            .ok_or_else(|| anyhow::anyhow!("addition is missing an operand"))?;
+                        let value = match (a, b) {
+                            (Integer(a), Integer(b)) => {
+                                Integer(a.checked_add(b).ok_or_else(|| {
+                                    anyhow::anyhow!("integer overflow in addition")
+                                })?)
                             }
-                            self.runtime.stack.push(value);
-                        } else {
-                            println!(
-                                "{} => {} Value a from the stack is not supported for string concat",
-                                Instruction::NoOp,
-                                style("reason:").red()
-                            );
-                            return Ok(true);
-                        }
+                            (Value::String(a), Integer(b)) => Value::String(format!("{a}{b}")),
+                            _ => anyhow::bail!(
+                                "addition expects two integers or a string and an integer"
+                            ),
+                        };
+                        self.runtime.stack.push(value);
                     }
                     Instruction::Pop => {
-                        let value = self.runtime.stack.pop().unwrap();
+                        let value = self
+                            .runtime
+                            .stack
+                            .pop()
+                            .ok_or_else(|| anyhow::anyhow!("pop requires a value"))?;
                         if self.env.vm_trace {
                             instruction_additional_line(format!(
                                 "Removed value from stack: {}",
-                                &value.to_dev()
+                                value.to_dev()
                             ));
                         }
                     }
                     Instruction::Load(slot) => {
-                        let value_opt = self.runtime.frames.last().unwrap().locals.get(*slot);
-                        if let Some(Some(value)) = value_opt {
-                            if self.env.vm_trace {
-                                instruction_additional_line(format!("Value: {}", value.to_dev()));
-                            }
-                            self.runtime.stack.push(value.clone());
-                        } else {
-                            println!(
-                                "{} => {} Stack is empty",
-                                Instruction::NoOp,
-                                style("reason:").red()
-                            );
-                        }
+                        let value = self
+                            .runtime
+                            .frames
+                            .last()
+                            .and_then(|frame| frame.locals.get(*slot))
+                            .and_then(Option::as_ref)
+                            .ok_or_else(|| {
+                                anyhow::anyhow!("local slot {slot} is missing or uninitialized")
+                            })?;
+                        self.runtime.stack.push(value.clone());
                     }
                     Instruction::Store(slot) => {
                         let value = self
@@ -211,41 +191,22 @@ impl VM {
                             .map(|local| *local = Some(value))
                             .ok_or_else(|| anyhow::anyhow!("invalid local slot {}", slot))?;
                     }
-                    Instruction::Sub => {
-                        let values = self.get_integer_stack_values();
-                        if let Some((a, b)) = values {
-                            let value = Value::Integer(a.wrapping_sub(b));
-                            if self.env.vm_trace {
-                                instruction_additional_line(format!("Value: {}", &value.to_dev()));
-                            }
-                            self.runtime.stack.push(value);
-                        } else {
-                            return Ok(true);
-                        }
-                    }
-                    Instruction::Mul => {
-                        let values = self.get_integer_stack_values();
-                        if let Some((a, b)) = values {
-                            let value = Value::Integer(a.wrapping_mul(b));
-                            if self.env.vm_trace {
-                                instruction_additional_line(format!("Value: {}", &value.to_dev()));
-                            }
-                            self.runtime.stack.push(value);
-                        } else {
-                            return Ok(true);
-                        }
-                    }
-                    Instruction::Div => {
-                        let values = self.get_integer_stack_values();
-                        if let Some((a, b)) = values {
-                            let value = Value::Integer(a.wrapping_div(b));
-                            if self.env.vm_trace {
-                                instruction_additional_line(format!("Value: {}", &value.to_dev()));
-                            }
-                            self.runtime.stack.push(value);
-                        } else {
-                            return Ok(true);
-                        }
+                    Instruction::Sub | Instruction::Mul | Instruction::Div => {
+                        let (a, b) = self.get_integer_stack_values()?;
+                        let result = match instruction {
+                            Instruction::Sub => a.checked_sub(b).ok_or_else(|| {
+                                anyhow::anyhow!("integer overflow in subtraction")
+                            })?,
+                            Instruction::Mul => a.checked_mul(b).ok_or_else(|| {
+                                anyhow::anyhow!("integer overflow in multiplication")
+                            })?,
+                            Instruction::Div if b == 0 => anyhow::bail!("division by zero"),
+                            Instruction::Div => a
+                                .checked_div(b)
+                                .ok_or_else(|| anyhow::anyhow!("integer overflow in division"))?,
+                            _ => unreachable!(),
+                        };
+                        self.runtime.stack.push(Integer(result));
                     }
                     Instruction::Equal => {
                         let b = self
@@ -268,86 +229,46 @@ impl VM {
                         self.runtime.stack.push(Value::Boolean(equal));
                     }
                     Instruction::LessThan => {
-                        let values = self.get_integer_stack_values();
-                        if let Some((a, b)) = values {
-                            let value = Value::Boolean(a < b);
-                            if self.env.vm_trace {
-                                instruction_additional_line(format!("Value: {}", &value.to_dev()));
-                            }
-                            self.runtime.stack.push(value);
-                        } else {
-                            return Ok(true);
-                        }
+                        let (a, b) = self.get_integer_stack_values()?;
+                        self.runtime.stack.push(Value::Boolean(a < b));
                     }
                     Instruction::Jump(pc) => {
+                        if *pc >= code_instructions.len() {
+                            anyhow::bail!("jump target {pc} is out of range");
+                        }
                         self.runtime.pc = *pc;
                     }
-                    Instruction::JumpIfFalse(pc) => {
-                        let v = self.runtime.stack.pop();
-                        if let Some(Value::Boolean(b)) = v {
-                            if self.env.vm_trace {
-                                instruction_additional_line(format!("Value: {}", &b));
+                    Instruction::JumpIfFalse(pc) => match self.runtime.stack.pop() {
+                        Some(Value::Boolean(false)) => {
+                            if *pc >= code_instructions.len() {
+                                anyhow::bail!("jump target {pc} is out of range");
                             }
-                            if !b {
-                                if pc >= &code_instructions.len() {
-                                    println!(
-                                        "{} => {} Jump target is out of range. Code: {} PC: {}",
-                                        Instruction::NoOp,
-                                        style("reason:").red(),
-                                        &code_instructions.len(),
-                                        pc
-                                    );
-                                    return Ok(true);
-                                }
-                                self.runtime.pc = *pc;
-                                return Ok(true);
-                            }
-                        } else {
-                            if v.is_some() {
-                                println!(
-                                    "{} => {} Stack value has wrong type: {}",
-                                    Instruction::NoOp,
-                                    style("reason:").red(),
-                                    v.unwrap()
-                                );
-                            } else {
-                                println!(
-                                    "{} => {} Stack is empty",
-                                    Instruction::NoOp,
-                                    style("reason:").red()
-                                );
-                            }
+                            self.runtime.pc = *pc;
                         }
-                    }
+                        Some(Value::Boolean(true)) => {}
+                        Some(_) => anyhow::bail!("condition expects a boolean"),
+                        None => anyhow::bail!("condition is missing a value"),
+                    },
                     Instruction::Read => {
                         let mut line = String::new();
-                        let bytes = BufReader::new(io::stdin()).read_line(&mut line)?;
-
+                        let bytes = BufReader::new(io::stdin())
+                            .read_line(&mut line)
+                            .context("failed to read input")?;
                         if bytes == 0 {
-                            println!(
-                                "{} => {} Expected string input, reached EOF",
-                                Instruction::NoOp,
-                                style("reason:").red()
-                            );
-                            return Ok(true);
+                            anyhow::bail!("expected input, reached end of file");
                         }
-
                         self.runtime
                             .stack
                             .push(Value::String(line.trim().to_string()));
                     }
                     Instruction::Print => {
-                        let v = self.runtime.stack.pop();
-                        if let Some(output) = v {
-                            writeln!(&mut io::stdout(), "{output}")?;
-                            io::stdout().flush()?;
-                        } else {
-                            println!(
-                                "{} => {} Stack is empty",
-                                Instruction::NoOp,
-                                style("reason:").red()
-                            );
-                        }
+                        let output = self
+                            .runtime
+                            .stack
+                            .pop()
+                            .ok_or_else(|| anyhow::anyhow!("print is missing a value"))?;
+                        writeln!(&mut io::stdout(), "{output}").context("failed to print")?;
+                        io::stdout().flush().context("failed to flush output")?;
                     }
                     Instruction::Assert => match self.runtime.stack.pop() {
                         Some(Value::Boolean(true)) => {}
@@ -449,60 +370,38 @@ impl VM {
                         self.runtime.pc = *target;
                     }
                     Instruction::FileRead => {
-                        let v = self.runtime.stack.pop();
-                        if let Some(Value::String(path)) = v {
-                            let contents = std::fs::read_to_string(Self::file_path(&path)?)?;
-                            self.runtime.stack.push(Value::String(contents));
-                        } else {
-                            println!(
-                                "{} => {} Stack is empty",
-                                Instruction::NoOp,
-                                style("reason:").red()
-                            );
-                        }
+                        let path = self.pop_file_path()?;
+                        let contents = std::fs::read_to_string(&path)
+                            .with_context(|| format!("failed to read file {path:?}"))?;
+                        self.runtime.stack.push(Value::String(contents));
                     }
                     Instruction::FileWrite => {
-                        let v = self.runtime.stack.pop();
-                        if let Some(Value::String(path)) = v {
-                            let write_value = self.runtime.stack.pop().unwrap();
-                            std::fs::write(Self::file_path(&path)?, format!("{}", write_value))?;
-                        } else {
-                            println!(
-                                "{} => {} Stack is empty",
-                                Instruction::NoOp,
-                                style("reason:").red()
-                            );
-                        }
+                        let path = self.pop_file_path()?;
+                        let value = self
+                            .runtime
+                            .stack
+                            .pop()
+                            .ok_or_else(|| anyhow::anyhow!("file write is missing a value"))?;
+                        std::fs::write(Self::file_path(&path)?, format!("{value}"))
+                            .with_context(|| format!("failed to write file {path:?}"))?;
                     }
                     Instruction::FileDelete => {
-                        let v = self.runtime.stack.pop();
-                        if let Some(Value::String(path)) = v {
-                            if let Ok(p) = std::fs::canonicalize(path) {
-                                let r = std::fs::remove_file(p);
-                                self.runtime.stack.push(Value::Boolean(r.is_ok()));
-                            } else {
-                                self.runtime.stack.push(Value::Boolean(false));
-                            }
-                        } else {
-                            println!(
-                                "{} => {} Stack is empty",
-                                Instruction::NoOp,
-                                style("reason:").red()
-                            );
-                        }
+                        let path = self.pop_file_path()?;
+                        std::fs::remove_file(&path)
+                            .with_context(|| format!("failed to delete file {path:?}"))?;
+                        self.runtime.stack.push(Value::Boolean(true));
                     }
                     Instruction::FileExists => {
-                        let v = self.runtime.stack.pop();
-                        if let Some(Value::String(path)) = v {
-                            let p = std::fs::canonicalize(path);
-                            self.runtime.stack.push(Value::Boolean(p.is_ok()));
-                        } else {
-                            println!(
-                                "{} => {} Stack is empty",
-                                Instruction::NoOp,
-                                style("reason:").red()
-                            );
-                        }
+                        let path = self.pop_file_path()?;
+                        let exists = match std::fs::metadata(&path) {
+                            Ok(_) => true,
+                            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+                            Err(error) => {
+                                return Err(error)
+                                    .with_context(|| format!("failed to check file {path:?}"));
+                            }
+                        };
+                        self.runtime.stack.push(Value::Boolean(exists));
                     }
                     Instruction::ClassInfo { .. } => {}
                     Instruction::This => {
@@ -685,39 +584,29 @@ impl VM {
         Ok(())
     }
 
-    fn get_integer_stack_values(&mut self) -> Option<(i64, i64)> {
-        let b = self.runtime.stack.pop();
-        let a = self.runtime.stack.pop();
-
-        if b.is_none() || a.is_none() {
-            println!(
-                "{} => {} Missing value on the stack",
-                Instruction::NoOp,
-                style("reason:").red()
-            );
-            return None;
+    fn get_integer_stack_values(&mut self) -> anyhow::Result<(i64, i64)> {
+        let b = self
+            .runtime
+            .stack
+            .pop()
+            .ok_or_else(|| anyhow::anyhow!("operation is missing an operand"))?;
+        let a = self
+            .runtime
+            .stack
+            .pop()
+            .ok_or_else(|| anyhow::anyhow!("operation is missing an operand"))?;
+        match (a, b) {
+            (Integer(a), Integer(b)) => Ok((a, b)),
+            _ => anyhow::bail!("operation expects integer operands"),
         }
-        let b_int = if let Some(Integer(b_i)) = b {
-            b_i
-        } else {
-            println!(
-                "{} => {} Value b from the stack is not a valid value",
-                Instruction::NoOp,
-                style("reason:").red()
-            );
-            return None;
-        };
-        let a_int = if let Some(Integer(a_i)) = a {
-            a_i
-        } else {
-            println!(
-                "{} => {} Value a from the stack is not a valid value",
-                Instruction::NoOp,
-                style("reason:").red()
-            );
-            return None;
-        };
-        Some((a_int, b_int))
+    }
+
+    fn pop_file_path(&mut self) -> anyhow::Result<String> {
+        match self.runtime.stack.pop() {
+            Some(Value::String(path)) => Ok(path),
+            Some(_) => anyhow::bail!("file path must be a string"),
+            None => anyhow::bail!("file operation is missing a path"),
+        }
     }
 
     fn file_path(path: &str) -> anyhow::Result<PathBuf> {
