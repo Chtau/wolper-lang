@@ -423,4 +423,62 @@ mod tests {
             assert!(Parser::new().parse(source).is_err(), "{source}");
         }
     }
+    #[test]
+    fn rejects_invalid_tokens_unterminated_strings_and_missing_delimiters() {
+        for source in [
+            "@",
+            "var x = @1;",
+            "'",
+            "\"unfinished",
+            "\"escaped \\\"",
+            "print 1;",
+            "print(1;",
+            "throw 1;",
+            "throw(1;",
+            "read;",
+            "read(1);",
+            "read_file 'x');",
+            "delete_file('x';",
+            "exists_file('x';",
+            "write_file('x' 1);",
+            "write_file('x', 1;",
+            "f(1;",
+            "fn f {}",
+            "fn f( { }",
+            "fn f() {",
+            "class A {",
+            "class A x = 1; }",
+            "if (1 == 1) print(1);",
+            "if (1 == 1) {",
+            "while (1 == 1) {",
+            "if (1 == 1) {} else print(1);",
+            "var x; 1;",
+        ] {
+            assert!(Parser::new().parse(source).is_err(), "accepted {source:?}");
+        }
+    }
+
+    #[test]
+    fn eof_after_each_token_is_reported_without_panicking() {
+        for source in [
+            "var",
+            "var x =",
+            "print(",
+            "throw(",
+            "read_file(",
+            "write_file(",
+            "f(",
+            "fn",
+            "fn f(",
+            "class",
+            "class A { priv",
+            "if",
+            "if (1 == 1)",
+            "while",
+            "try",
+            "try {} catch (",
+        ] {
+            assert!(Parser::new().parse(source).is_err(), "accepted {source:?}");
+        }
+    }
 }
